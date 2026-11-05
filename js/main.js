@@ -98,6 +98,7 @@ const safeName = (s) => String(s).replace(/[^\w.-]+/g, "_");
 // ---------- processing ----------
 function reprocess() {
   endPreview();
+  state.changeMarks = null;
   if (state.sel?.kind === "changes") state.sel = null;
   processProject(state.project);
   store.set("ff2.template", state.project.template);
@@ -233,6 +234,30 @@ function previewColor(label, color) {
   render();
 }
 
+// Whatever is under the pointer, in any overlay mode: text first, then a graph's plot area,
+// then the smallest picture or shape.
+function hitTest(e) {
+  const f = fig();
+  if (!f || state.view === "before") return null;
+  const paper = $("#paper");
+  const r = paper.getBoundingClientRect();
+  const k = r.width / f.page.w;
+  const x = (e.clientX - r.left) / k, y = (e.clientY - r.top) / k;
+  const tol = 2;
+  const inside = (b) => x >= b[0] - tol && x <= b[2] + tol && y >= b[1] - tol && y <= b[3] + tol;
+  const area = (b) => (b[2] - b[0]) * (b[3] - b[1]);
+  const smallest = (list) => list.sort((a, b) => area(a.bbox) - area(b.bbox))[0];
+  const text = smallest(f.objects.filter((o) => o.type === "text" && inside(o.bbox)));
+  if (text) return { kind: "object", id: text.id };
+  const shape = smallest(f.objects.filter((o) => o.type === "path" && inside(o.bbox) && area(o.bbox) < 0.25 * f.page.w * f.page.h));
+  const g = f.graphs.find((gr) => inside(gr.axisBox));
+  if (shape && (!g || area(shape.bbox) < 0.1 * area(g.axisBox))) return { kind: "object", id: shape.id };
+  if (g) return { kind: "graph", id: g.id };
+  const img = smallest(f.objects.filter((o) => o.type === "image" && inside(o.bbox)));
+  if (img) return { kind: "object", id: img.id };
+  return shape ? { kind: "object", id: shape.id } : null;
+}
+
 // Zoom so that box (in figure pt) fills most of the canvas, and scroll it into the middle.
 function zoomTo(box, f) {
   const wrap = $("#canvasWrap");
@@ -353,6 +378,11 @@ function overlaySVG(f) {
       parts.push(`<rect class="flagmark" x="${b[0] - 1.5}" y="${b[1] - 1.5}" width="${boxW(b) + 3}" height="${boxH(b) + 3}"/>`);
     }
   }
+  for (const b of state.changeMarks || []) parts.push(`<rect class="changemark" x="${b[0] - 1.5}" y="${b[1] - 1.5}" width="${boxW(b) + 3}" height="${boxH(b) + 3}"/>`);
+  if (sel?.kind === "graph" && state.overlay !== "structure") {
+    const g = f.graphs.find((x) => x.id === sel.id);
+    if (g) parts.push(`<rect class="flagmark" style="stroke:var(--accent)" x="${g.axisBox[0] - 1}" y="${g.axisBox[1] - 1}" width="${boxW(g.axisBox) + 2}" height="${boxH(g.axisBox) + 2}"/>`);
+  }
   if (sel?.kind === "object" && state.overlay !== "roles") {
     const o = f.objects.find((x) => x.id === sel.id);
     if (o) parts.push(`<rect class="flagmark" style="stroke:var(--accent)" x="${o.bbox[0] - 1}" y="${o.bbox[1] - 1}" width="${boxW(o.bbox) + 2}" height="${boxH(o.bbox) + 2}"/>`);
@@ -413,7 +443,7 @@ function tabChecklist(f) {
 function tabInspector(f) {
   if (!f) return noFig;
   const sel = state.sel;
-  if (!sel || sel.kind === "objects") return `<p class="muted">Click a text in the figure (Text roles overlay) or a graph (Graphs &amp; panels overlay) to inspect and correct it.</p>${reviewList(f)}`;
+  if (!sel || sel.kind === "objects" || sel.kind === "changes") return `<p class="muted">Click any text, graph, line or picture in the figure to see its details and change it. Manual changes are listed under Checklist → Accepted and can be undone there.</p>${reviewList(f)}`;
   if (sel.kind === "graph") {
     const g = f.graphs.find((x) => x.id === sel.id);
     if (!g) return `<p class="muted">Graph no longer exists.</p>`;
@@ -425,7 +455,7 @@ function tabInspector(f) {
       <dt>Ticks</dt><dd>${g.ticks.x.length} x, ${g.ticks.y.length} y · ${mm(g.ticks.length)} mm ${g.ticks.dir}</dd>
       <dt>Parts</dt><dd>${Object.entries(g.members).map(([k, v]) => `${k} ${v.length}`).join(", ")}</dd></dl>
       <h3>Resize axis box</h3><div class="row">${state.project.template.graphSizes.map((s) => `<button class="btn small" data-gsize="${esc(s.name)}">${esc(s.name)} · ${s.w}×${s.h}</button>`).join("")}</div>
-      <p class="small muted">Geometry is scaled; text and strokes are reset to the template, ticks keep their length.</p>`;
+      <p class="small muted">Resizes the plot area; text sizes, line widths and tick lengths stay the same.</p>`;
   }
   const o = f.objects.find((x) => x.id === sel.id);
   if (!o) return `<p class="muted">Object no longer exists.</p>`;
@@ -436,7 +466,7 @@ function tabInspector(f) {
       <label class="field" style="margin-top:8px">Role ${o.needsReview ? '<span class="badc">needs review</span>' : ""}<span class="row"><select id="tRole">${ROLES.map((x) => `<option value="${x}" ${x === o.role ? "selected" : ""}>${ROLE_LABELS[x]}</option>`).join("")}</select>
       <span class="muted small">confidence ${Math.round((o.roleConfidence || 0) * 100)}%${o.roleOverride ? " · set manually" : ""}</span></span></label>
       <dl class="kv" style="margin-top:10px"><dt>ID</dt><dd><code>${o.id}</code></dd><dt>Font</dt><dd>${esc(r.family)} ${round(maxSize(o), 2)} pt${r.bold ? " bold" : ""}${r.italic ? " italic" : ""}</dd>
-      <dt>Template</dt><dd>${o.role ? `${state.project.template.roles[o.role].size} pt` : "–"}</dd>
+      <dt>${state.project.template.styleSource === "template" ? "Template" : "Most of your figures"}</dt><dd>${o.role ? (state.project.template.styleSource === "template" ? `${state.project.template.roles[o.role].size} pt` : state.project.context?.styles?.roleSizes?.[o.role] ? `${state.project.context.styles.roleSizes[o.role]} pt` : "varies") : "–"}</dd>
       <dt>Original</dt><dd>${esc(o.original?.family)} ${o.original?.size} pt (as imported)</dd>
       ${o.pptx ? `<dt>PowerPoint</dt><dd>${esc(o.pptx.font || "theme font")} ${o.pptx.size ?? "?"} pt · shape “${esc(o.pptx.shape)}”</dd>` : ""}
       <dt>Panel / graph</dt><dd>${esc(o.panel || "–")} / ${esc(f.graphs.find((g) => g.id === o.graph)?.name || "–")}${o.axis ? ` (${o.axis} axis)` : ""}</dd>
@@ -449,7 +479,9 @@ function tabInspector(f) {
     return `<h3>Shape</h3><dl class="kv"><dt>ID</dt><dd><code>${o.id}</code></dd><dt>Line role</dt><dd>${strokeRole(f, o)}</dd>
       <dt>Fill</dt><dd>${o.fill ? `<span class="sw" style="background:${o.fill.color}"></span>${o.fill.color}${o.fill.alpha < 1 ? ` (${Math.round(o.fill.alpha * 100)}%)` : ""}` : "none"}</dd>
       <dt>Stroke</dt><dd>${o.stroke ? `<span class="sw" style="background:${o.stroke.color}"></span>${o.stroke.color} · ${round(o.stroke.width, 3)} pt` : "none"}</dd>
-      <dt>Size</dt><dd>${mm(boxW(o.bbox))} × ${mm(boxH(o.bbox))} mm</dd>${o.name ? `<dt>Name</dt><dd>${esc(o.name)}</dd>` : ""}</dl>`;
+      <dt>Size</dt><dd>${mm(boxW(o.bbox))} × ${mm(boxH(o.bbox))} mm</dd>${o.name ? `<dt>Name</dt><dd>${esc(o.name)}</dd>` : ""}</dl>
+      ${o.stroke ? `<h3>Line width</h3><div class="row"><input type="number" id="pWidthV" step="0.05" min="0.05" value="${round(o.stroke.width, 3)}"><span class="small muted">pt</span><button class="btn small" id="pWidth">Apply</button></div>` : ""}
+      <h3>Colour</h3><div class="row"><input type="color" id="pColorV" value="${(o.fill?.color || o.stroke?.color || "#000000").slice(0, 7)}"><select id="pColorWhat">${o.fill ? '<option value="fill">fill</option>' : ""}${o.stroke ? '<option value="stroke">line</option>' : ""}${o.fill && o.stroke ? '<option value="both">both</option>' : ""}</select><button class="btn small" id="pColor">Apply</button></div>`;
   }
   const info = f.images.find((i) => i.id === o.id) || {};
   return `<h3>Image</h3><dl class="kv"><dt>ID</dt><dd><code>${o.id}</code></dd><dt>Pixels</dt><dd>${o.pxW} × ${o.pxH}</dd><dt>Printed</dt><dd>${round(info.wMM, 1)} × ${round(info.hMM, 1)} mm</dd><dt>Resolution</dt><dd>${info.ppi} ppi</dd><dt>Kind</dt><dd>${esc(info.kind || "–")}</dd></dl><p class="small muted">Raster images are never altered, only checked.</p>`;
@@ -755,10 +787,14 @@ function bindGlobal() {
   }, { passive: false });
 
   $("#paper").addEventListener("click", (e) => {
+    if (state.preview) return;
     const obj = e.target.closest("[data-obj]")?.dataset.obj;
     const graph = e.target.closest("[data-graph]")?.dataset.graph;
+    const hit = obj || graph ? null : hitTest(e);
+    state.changeMarks = null;
     if (obj) state.sel = { kind: "object", id: obj };
     else if (graph) state.sel = { kind: "graph", id: graph };
+    else if (hit) state.sel = hit;
     else return;
     state.tab = "inspector";
     renderCanvas();
@@ -860,9 +896,24 @@ async function onTabClick(e) {
   }
   // Inspector actions (recorded as manual decisions in the project).
   const manual = (op, label) => {
-    acceptOps(p, [{ ...op, figure: f.id }], "manual", label);
-    return busy("Applying…", async () => reprocess());
+    const old = f;
+    acceptOps(p, (Array.isArray(op) ? op : [op]).map((x) => ({ ...x, figure: f.id })), "manual", label);
+    return busy("Applying…", async () => {
+      const sel = state.sel;
+      reprocess();
+      state.sel = sel;
+      const c = changedBoxes(old, fig());
+      state.changeMarks = c.after.length ? c.after : null;
+      render();
+      toast(c.count ? `Changed ${c.count} object${c.count === 1 ? "" : "s"}${c.after.length ? " (outlined)" : ""}. Undo it under Checklist → Accepted.` : "No visible change.", 3500);
+    });
   };
+  if (t.id === "pWidth") return manual({ op: "set_stroke_width", id: state.sel.id, width: parseFloat($("#pWidthV").value) }, "Line width set manually");
+  if (t.id === "pColor") {
+    const what = $("#pColorWhat").value;
+    const targets = what === "both" ? ["fill", "stroke"] : [what];
+    return manual(targets.map((target) => ({ op: "set_color", id: state.sel.id, target, color: $("#pColorV").value })), "Colour set manually");
+  }
   if (t.id === "tSetText") return manual({ op: "set_text", id: state.sel.id, text: $("#tText").value.replace(/\\n/g, "\n") });
   if (t.id === "tStyle") return manual({ op: "set_style", id: state.sel.id, size: parseFloat($("#tSize").value), bold: $("#tBold").checked, italic: $("#tItalic").checked });
   if (t.id === "gRename") return manual({ op: "rename_group", id: state.sel.id, name: $("#gName").value });
