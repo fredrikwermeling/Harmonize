@@ -61,8 +61,8 @@ export function buildPackage(project) {
 export async function packageZip(project, fonts) {
   const zip = new JSZip();
   const pkg = buildPackage(project);
-  zip.file("figureforge-ai-package.json", JSON.stringify(pkg, null, 2));
-  zip.file("README.txt", pkg.instructions + "\n\nAttach figureforge-ai-package.json and the PNG previews to your conversation, then paste the model's JSON answer into FigureForge 2 → AI → Import change list.\n");
+  zip.file("harmonize-ai-package.json", JSON.stringify(pkg, null, 2));
+  zip.file("README.txt", pkg.instructions + "\n\nAttach harmonize-ai-package.json and the PNG previews to your conversation, then paste the model's JSON answer into FigureForge 2 → AI → Import change list.\n");
   for (const f of project.figures) {
     const { bytes } = figureToPDF(f, { fonts });
     zip.file(`previews/${f.id}.png`, pdfToPNG(bytes, 150));

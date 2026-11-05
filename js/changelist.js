@@ -91,7 +91,7 @@ function checkRefs(op, project, i) {
 // Instruction header for the AI package, generated from the schema so both stay in sync.
 export function instructionHeader(template) {
   const lines = [
-    "You are helping prepare scientific manuscript figures for publication with FigureForge 2.",
+    "You are helping prepare scientific manuscript figures for publication with Harmonize.",
     "The app never lets you edit figure files. Instead, return decisions as a change list: a JSON array of operations.",
     "Reply with ONLY the JSON array (no prose, no code fences). Return [] if nothing should change.",
     "Refer to objects by the stable IDs given in this package. Every operation needs the figure id.",

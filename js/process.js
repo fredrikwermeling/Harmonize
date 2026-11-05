@@ -301,7 +301,7 @@ export function serializeProject(project) {
 }
 
 export function loadProjectFile(json, existing) {
-  if (json.format !== "figureforge2-project") throw new Error("Not a FigureForge 2 project file.");
+  if (json.format !== "figureforge2-project") throw new Error("Not a Harmonize project file.");
   const p = newProject(json.template);
   p.name = json.name || p.name;
   p.colorMap = json.colorMap || {};

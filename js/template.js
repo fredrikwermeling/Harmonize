@@ -150,7 +150,7 @@ export function mplRcParams(template) {
   const v = sharedValues(template);
   const ptPerMM = 72 / 25.4;
   return [
-    "# FigureForge 2 template values for matplotlib (generated)",
+    "# Harmonize template values for matplotlib (generated)",
     "import matplotlib as mpl",
     "mpl.rcParams.update({",
     `    'font.family': 'sans-serif',`,
@@ -189,7 +189,7 @@ export function plotlyPreset(template) {
   const v = sharedValues(template);
   const px = (pt) => +(pt * (96 / 72)).toFixed(2);
   return [
-    "// FigureForge 2 export preset for Plotly (generated).",
+    "// Harmonize export preset for Plotly (generated).",
     "// Plotly works in CSS px (96/in). Font family must be set explicitly (Plotly defaults to Open Sans).",
     "export const FIGUREFORGE_LAYOUT = {",
     `  font: { family: '${v.fontFamily}, Helvetica, sans-serif', size: ${px(v.fontSizes.tick_label)} },`,
@@ -199,7 +199,7 @@ export function plotlyPreset(template) {
     "  paper_bgcolor: 'white', plot_bgcolor: 'white',",
     "};",
     "// Export SVG at the figure width in mm: width_px = mm / 25.4 * 96.",
-    "// After export, run the SVG through FigureForge 2 (or strip clip paths) before Illustrator.",
+    "// After export, run the SVG through Harmonize (or strip clip paths) before Illustrator.",
     "",
   ].join("\n");
 }

@@ -3,8 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>FigureForge 2</title>
-  <meta name="description" content="Turn PowerPoint figures into clean, journal-ready, Illustrator-friendly SVG and PDF. Runs entirely in your browser.">
+  <title>Harmonize</title>
+  <meta name="description" content="Harmonize: journal-ready, harmonious manuscript figures from PowerPoint, as Illustrator-friendly SVG and PDF. Runs entirely in your browser.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;500;600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="css/styles.css">
   <script type="importmap">
@@ -19,25 +21,54 @@
     import("./js/main.js").catch((e) => {
       const d = document.createElement("div");
       d.className = "load-error";
-      d.textContent = "FigureForge could not start: " + (e && e.message ? e.message : e);
+      d.textContent = "Harmonize could not start: " + (e && e.message ? e.message : e);
       document.body.prepend(d);
     });
   </script>
 </head>
 <body>
-  <header class="topbar">
+  <header class="logo-header">
+    <div class="wordmark">Harmonize</div>
+    <div class="strapline">– journal-ready, harmonious figures</div>
+  </header>
+  <nav class="nav-bar">
+    <a id="howToUseLink">How to use</a>
+    <a href="https://greenlisted.cmm.se" target="_blank" rel="noopener noreferrer">Green Listed</a>
+    <a href="https://correlate.cmm.se" target="_blank" rel="noopener noreferrer">Correlate</a>
+    <a href="https://fredrikwermeling.github.io/GSEA_app/" target="_blank" rel="noopener noreferrer">Enrich</a>
+    <a href="https://wermelinglab.com" target="_blank" rel="noopener noreferrer">Wermeling Lab</a>
+    <span class="version">v.1.0</span>
+  </nav>
+  <div class="topbar">
     <div class="brand">
-      <img src="assets/favicon.svg" alt="" class="logo">
-      <span class="name">FigureForge <b>2</b></span>
+      <span class="lbl">Project</span>
       <input id="projectName" class="project-name" value="Manuscript" aria-label="Project name" spellcheck="false">
     </div>
     <div class="actions">
-      <label class="btn ghost" title="Open a saved project file (.json)">Open project<input type="file" id="openProject" accept=".json,application/json" hidden></label>
-      <button class="btn ghost" id="resetApp" title="Remove all figures and decisions and restore the default template">Reset</button>
-      <button class="btn ghost" id="saveProject" title="Save template, color mapping and decisions as JSON">Save project</button>
-      <button class="btn primary" id="exportAll" title="All figures as SVG + PDF, plus the report, in one ZIP">Export all</button>
+      <label class="btn" title="Open a saved project file (.json)">Open project<input type="file" id="openProject" accept=".json,application/json" hidden></label>
+      <button class="btn" id="resetApp" title="Remove all figures and decisions and restore the default template">Reset</button>
+      <button class="btn" id="saveProject" title="Save template, color mapping and decisions as JSON">Save project</button>
+      <button class="btn export" id="exportAll" title="All figures as SVG + PDF, plus the report, in one ZIP">Export all</button>
     </div>
-  </header>
+  </div>
+
+  <div class="how-to" id="howTo" hidden>
+    <div class="box" role="dialog" aria-label="How to use Harmonize">
+      <button class="close" id="howToClose" aria-label="Close">&times;</button>
+      <h3>How to use Harmonize</h3>
+      <p>Harmonize checks manuscript figures built in PowerPoint and suggests changes that make them consistent, balanced and journal-ready. Nothing changes until you accept a suggestion, and figures never leave your computer.</p>
+      <h4>1 · Import</h4>
+      <ol><li>Build each figure on one PowerPoint slide (the 175 mm template in the Export tab helps).</li><li>File → Save As → PDF, then drop the PDF here. Drop the PPTX too for named layers.</li><li>For PDFs with real Arial, load the Arial font files once (left panel).</li></ol>
+      <h4>2 · Review</h4>
+      <ul><li><b>Preview</b> shows a suggestion before and after, with the changed parts outlined. Use <b>Zoom to change</b> or Ctrl/⌘ + scroll to look closely.</li><li><b>Accept</b> applies it, <b>Reject</b> hides it; both can be undone.</li><li>Flags are things to fix at the source (e.g. image resolution, scale bars).</li><li>Optional ideas (e.g. the template's fixed sizes) are never part of “Accept all”.</li></ul>
+      <h4>3 · Across the manuscript</h4>
+      <p>The Manuscript tab compares group colours, graph sizes, terminology and panel letters across all figures. Colour changes are previewed too.</p>
+      <h4>4 · Export</h4>
+      <p>SVG with named layers for Illustrator, PDF with embedded fonts, per-panel files, a report, and a project file that re-applies your decisions after you edit in PowerPoint.</p>
+      <h4>Template</h4>
+      <p><b>Journal requirements</b> are limits from the author guidelines (column widths, smallest text, thinnest line, image resolution). <b>House style</b> follows your own figures by default: only elements that differ from the rest are suggested.</p>
+    </div>
+  </div>
 
   <div class="layout">
     <aside class="sidebar">
@@ -83,9 +114,9 @@
       <div class="preview-bar" id="previewBar" hidden></div>
       <div class="canvas-wrap" id="canvasWrap">
         <div class="empty" id="emptyState">
-          <h1>Clean, uniform figures for the whole manuscript</h1>
+          <h1>Harmonious, journal-ready figures for the whole manuscript</h1>
           <ol>
-            <li>Build figures in PowerPoint (ideally on the <a href="presets/FigureForge_template_175mm.pptx" download>175 mm template</a>), one slide per figure.</li>
+            <li>Build figures in PowerPoint (ideally on the <a href="presets/Harmonize_template_175mm.pptx" download>175 mm template</a>), one slide per figure.</li>
             <li>File → Save As → PDF. Drop the PDF here, and the PPTX too if you want named layers.</li>
             <li>Review the checklist, accept or reject suggestions, then export SVG/PDF for Illustrator and submission.</li>
           </ol>

@@ -42,17 +42,17 @@ def template(width_mm, height_mm, name):
     r.text = "A"
     r.font.size, r.font.bold, r.font.name = Pt(8), True, "Arial"
     notes = slide.notes_slide.notes_text_frame
-    notes.text = (f"FigureForge 2 template: slide is {width_mm} mm wide = final figure width, so sizes are final.\n"
+    notes.text = (f"Harmonize template: slide is {width_mm} mm wide = final figure width, so sizes are final.\n"
                   "Text: Arial 7 pt axis titles, 6 pt tick labels/legends/annotations, 8 pt bold panel letters.\n"
                   "Lines: 0.5 pt axes and ticks, 0.75 pt data lines, ticks 2 mm outward.\n"
                   "Insert Prism graphs as EMF or PDF (Insert > Picture), not copy-paste.\n"
-                  "Name groups in the Selection Pane (e.g. 'Model', 'Western blot'); FigureForge uses the names for Illustrator layers.\n"
-                  "Export: File > Save As > PDF, one slide per figure. Drop the PDF (and this PPTX) into FigureForge 2.")
+                  "Name groups in the Selection Pane (e.g. 'Model', 'Western blot'); Harmonize uses the names for Illustrator layers.\n"
+                  "Export: File > Save As > PDF, one slide per figure. Drop the PDF (and this PPTX) into Harmonize.")
     prs.save(os.path.join(HERE, "..", "presets", name))
 
 
-template(175, 230, "FigureForge_template_175mm.pptx")
-template(85, 230, "FigureForge_template_85mm.pptx")
+template(175, 230, "Harmonize_template_175mm.pptx")
+template(85, 230, "Harmonize_template_85mm.pptx")
 
 # Fixture: PPTX matching tests/fixtures/fig3_schematic.pdf (85 x 50 mm).
 prs = Presentation()

@@ -1,14 +1,16 @@
-# FigureForge 2
+# Harmonize
 
-**Open the app: [https://fredrikwermeling.github.io/FigureForge2/](https://fredrikwermeling.github.io/FigureForge2/)**
+**Open the app: [https://fredrikwermeling.github.io/Harmonize/](https://fredrikwermeling.github.io/Harmonize/)**
 
-Turns manuscript figures assembled in PowerPoint into clean, Illustrator-friendly SVG and PDF that meet journal requirements and look uniform across a whole manuscript. PowerPoint stays the workspace; FigureForge 2 is the print shop that standardizes, checks and exports.
+Part of the Wermeling Lab tool family with [Green Listed](https://greenlisted.cmm.se), [Correlate](https://correlate.cmm.se) and [Enrich](https://fredrikwermeling.github.io/GSEA_app/); the apps share one palette and header layout.
+
+Turns manuscript figures assembled in PowerPoint into clean, Illustrator-friendly SVG and PDF that meet journal requirements and look uniform across a whole manuscript. PowerPoint stays the workspace; Harmonize is the print shop that standardizes, checks and exports.
 
 Everything runs in the browser. Figures never leave the computer, and there is no backend or account.
 
 ## Use it
 
-1. Build figures in PowerPoint, ideally on `presets/FigureForge_template_175mm.pptx` (slide = final width, Arial 7 pt default), one slide per figure.
+1. Build figures in PowerPoint, ideally on `presets/Harmonize_template_175mm.pptx` (slide = final width, Arial 7 pt default), one slide per figure.
 2. File → Save As → PDF. Drop the PDF into the app. Drop the PPTX too if you want its shape and group names as layers.
 3. Review the **Checklist**. Nothing changes until you accept: **Preview** shows each suggestion before/after with the changed parts outlined (Zoom to change, Ctrl/⌘ + scroll to zoom). Flags are for you to fix at the source. Optional ideas (e.g. the template's fixed sizes) are never part of "Accept all".
 4. **Export** SVG (named layers for Illustrator) and PDF (embedded fonts, editable text), per figure, per panel or all at once, with a report.

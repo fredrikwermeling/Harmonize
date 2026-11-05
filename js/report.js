@@ -21,7 +21,7 @@ function figureSections(project, f) {
 const TITLES = { auto: "Changed automatically", accepted: "Accepted changes", rejected: "Rejected suggestions", pending: "Open suggestions", flagged: "Still flagged", warnings: "Conversion warnings" };
 
 export function reportMarkdown(project) {
-  const lines = [`# FigureForge 2 report — ${project.name}`, "", `Generated ${new Date().toISOString().slice(0, 16).replace("T", " ")} · template "${project.template.name}" · ${project.figures.length} figure${project.figures.length === 1 ? "" : "s"}`, ""];
+  const lines = [`# Harmonize report — ${project.name}`, "", `Generated ${new Date().toISOString().slice(0, 16).replace("T", " ")} · template "${project.template.name}" · ${project.figures.length} figure${project.figures.length === 1 ? "" : "s"}`, ""];
   const s = manuscriptSummary(project);
   lines.push("## Manuscript", "");
   lines.push("### Figure widths", "", "| Figure | Width (mm) | Height (mm) | OK |", "|---|---|---|---|");
@@ -60,7 +60,7 @@ export function reportHTML(project) {
   const ok = (b) => (b ? `<span class="ok">yes</span>` : `<span class="bad">no</span>`);
   const sw = (c) => `<span class="sw" style="background:${c}"></span>${c}`;
   const parts = [];
-  parts.push(`<h1>FigureForge 2 report — ${esc(project.name)}</h1><p class="meta">Generated ${new Date().toLocaleString()} · template “${esc(project.template.name)}” · ${project.figures.length} figure(s)</p>`);
+  parts.push(`<h1>Harmonize report — ${esc(project.name)}</h1><p class="meta">Generated ${new Date().toLocaleString()} · template “${esc(project.template.name)}” · ${project.figures.length} figure(s)</p>`);
   parts.push(`<h2>Manuscript</h2><h3>Figure widths</h3>` + table(["Figure", "Width (mm)", "Height (mm)", "OK"], s.widths.map((w) => [esc(w.figure), w.w, w.h, ok(w.ok)])));
   parts.push(`<h3>Group colors</h3>` + (s.colors.length ? table(["Label", "Colors", "Where", "Consistent"], s.colors.map((c) => [esc(c.label), c.distinct.map(sw).join(" "), c.uses.map((u) => `${esc(u.figure)}${u.panel ? " " + u.panel : ""}: ${sw(u.color)}`).join("<br>"), ok(c.consistent)])) : "<p>No group labels with colors found.</p>"));
   parts.push(`<h3>Graph sizes</h3><p>${Object.entries(s.sizeCounts).map(([k, v]) => `${esc(k)}: ${v}`).join(" · ") || "No graphs detected."}</p>` + (s.graphs.length ? table(["Figure", "Graph", "Axis box (mm)", "Nearest", "Matches"], s.graphs.map((g) => [esc(g.figure), esc(g.graph), `${g.w} × ${g.h}`, g.standard, ok(g.ok)])) : ""));
@@ -74,7 +74,7 @@ export function reportHTML(project) {
       parts.push(`<h3 class="${k}">${TITLES[k]} (${items.length})</h3><ul>${items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>`);
     }
   }
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>FigureForge report</title><style>
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Harmonize report — ${esc(project.name)}</title><style>
 :root{--fg:#1d2330;--muted:#5d6675;--line:#dde2ea;--bg:#fff;--ok:#1d7a43;--bad:#b3261e}
 @media (prefers-color-scheme: dark){:root{--fg:#e6e9ef;--muted:#9aa3b2;--line:#323846;--bg:#14171d;--ok:#5cc98a;--bad:#ff8a80}}
 body{font:14px/1.5 -apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:var(--fg);background:var(--bg);max-width:980px;margin:24px auto;padding:0 16px}

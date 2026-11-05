@@ -206,7 +206,7 @@ export function figureToPDF(fig, opts = {}) {
   // Subset the embedded fonts and clean up.
   const doc = mupdf.Document.openDocument(buf.asUint8Array().slice(), "application/pdf").asPDF();
   doc.setMetaData("info:Title", fig.name);
-  doc.setMetaData("info:Creator", "FigureForge 2");
+  doc.setMetaData("info:Creator", "Harmonize");
   doc.subsetFonts();
   const bytes = doc.saveToBuffer("compress,compress-fonts,garbage=compact").asUint8Array().slice();
   return { bytes, fallbacks: [...fallbacks] };

@@ -1,4 +1,4 @@
-// FigureForge 2 UI controller.
+// Harmonize UI controller.
 import JSZip from "jszip";
 import { importDocument, nodeText } from "./figure.js";
 import { newProject, addFigures, processProject, previewFindings, acceptFinding, rejectFinding, undoDecision, acceptOps, serializeProject, loadProjectFile, missingSources, attachPptx, decisionsFor, describeOp } from "./process.js";
@@ -612,14 +612,14 @@ function diffDetail(op) {
 function tabExport(f) {
   const p = state.project;
   return `<h3>Current figure</h3>${f ? `<p class="small">${esc(f.name)} · ${mm(f.page.w)} × ${mm(f.page.h)} mm</p>
-    <div class="row"><button class="btn" data-exp="svg">SVG</button><button class="btn" data-exp="pdf">PDF</button><button class="btn small ghost" data-exp="panels">Per-panel SVG + PDF (.zip)</button></div>` : noFig}
-    <h3>All figures</h3><div class="row"><button class="btn primary" id="exportAll2" ${p.figures.length ? "" : "disabled"}>SVG + PDF + report (.zip)</button></div>
+    <div class="row"><button class="btn download" data-exp="svg">SVG</button><button class="btn download" data-exp="pdf">PDF</button><button class="btn small download" data-exp="panels">Per-panel SVG + PDF (.zip)</button></div>` : noFig}
+    <h3>All figures</h3><div class="row"><button class="btn download" id="exportAll2" ${p.figures.length ? "" : "disabled"}>SVG + PDF + report (.zip)</button></div>
     <label class="field inline" style="margin-top:8px">SVG font names <select id="svgFontNaming"><option value="css" ${state.svgFontNaming === "css" ? "selected" : ""}>CSS (Arial + weight)</option><option value="postscript" ${state.svgFontNaming === "postscript" ? "selected" : ""}>PostScript (ArialMT, Arial-BoldMT)</option></select></label>
     <p class="tiny muted">SVG: real text, named groups (Panel A / Graph 1 / Axis labels…) as Illustrator layers, size in mm. PDF: fonts embedded and subset, text editable. ${state.fontNames.length ? "PDF fonts: " + esc(state.fontNames.join(", ")) : "Load Arial font files in the sidebar so the PDF embeds Arial rather than a Helvetica clone."}</p>
     <h3>Report</h3><div class="row"><button class="btn" id="reportHtml" ${p.figures.length ? "" : "disabled"}>Open HTML report</button><button class="btn" id="reportMd" ${p.figures.length ? "" : "disabled"}>Markdown</button></div>
     <h3>Source-side settings</h3><p class="small muted">Half the problem is solved before the app runs. Ship these to every figure source:</p>
     <div class="stack">
-      ${inViewer ? `<p class="tiny muted">PowerPoint templates (175 mm and 85 mm) are in the app's <code>presets/</code> folder.</p>` : `<div class="row"><a class="btn small" href="presets/FigureForge_template_175mm.pptx" download>PowerPoint template 175 mm</a><a class="btn small" href="presets/FigureForge_template_85mm.pptx" download>85 mm</a></div>`}
+      ${inViewer ? `<p class="tiny muted">PowerPoint templates (175 mm and 85 mm) are in the app's <code>presets/</code> folder.</p>` : `<div class="row"><a class="btn small" href="presets/Harmonize_template_175mm.pptx" download>PowerPoint template 175 mm</a><a class="btn small" href="presets/Harmonize_template_85mm.pptx" download>85 mm</a></div>`}
       <div class="row"><button class="btn small" id="dlRc">matplotlib rcParams (.py)</button><button class="btn small" id="dlPlotly">Plotly preset (.js)</button><button class="btn small" id="dlValues">Template values (.json)</button></div>
       <p class="tiny muted">Prism: export graphs as EMF or PDF and insert them (not copy-paste); set fonts to the template sizes. Lab apps (Correlate, Enrich, CytoPilot): export SVG with real text, the template font in pt, width in mm.</p>
     </div>`;
@@ -683,7 +683,7 @@ function bindGlobal() {
     toast("Reset: figures, decisions and template cleared. Loaded font files are kept.", 4000);
   });
   $("#saveProject").addEventListener("click", () => {
-    download(`${safeName(state.project.name)}.figureforge.json`, JSON.stringify(serializeProject(state.project), null, 2), "application/json");
+    download(`${safeName(state.project.name)}.harmonize.json`, JSON.stringify(serializeProject(state.project), null, 2), "application/json");
   });
   $("#openProject").addEventListener("change", async (e) => {
     const file = e.target.files[0];
@@ -793,6 +793,10 @@ function bindGlobal() {
       return reprocess();
     }
   });
+  $("#howToUseLink").addEventListener("click", () => ($("#howTo").hidden = false));
+  $("#howToClose").addEventListener("click", () => ($("#howTo").hidden = true));
+  $("#howTo").addEventListener("click", (e) => e.target.id === "howTo" && ($("#howTo").hidden = true));
+  document.addEventListener("keydown", (e) => e.key === "Escape" && ($("#howTo").hidden = true));
   $("#tabBody").addEventListener("click", onTabClick);
   $("#tabBody").addEventListener("change", onTabChange);
 }
@@ -992,7 +996,7 @@ async function exportAll() {
     for (const f of p.figures) exportFigureFiles(f, zip).forEach((x) => fallbacks.add(x));
     zip.file("report.html", reportHTML(p));
     zip.file("report.md", reportMarkdown(p));
-    zip.file(`${safeName(p.name)}.figureforge.json`, JSON.stringify(serializeProject(p), null, 2));
+    zip.file(`${safeName(p.name)}.harmonize.json`, JSON.stringify(serializeProject(p), null, 2));
     download(`${safeName(p.name)}-figures.zip`, await zip.generateAsync({ type: "blob" }));
     if (fallbacks.size) toast(`PDFs use a Helvetica-compatible font for ${[...fallbacks].join(", ")}. Load font files for the real family.`, 6000);
   });
