@@ -1,0 +1,10 @@
+{
+  "note": "Starting points only. Journal requirements change; verify against the current author guidelines before submission.",
+  "journals": [
+    { "name": "Nature", "widths": [{ "name": "Single column", "mm": 89 }, { "name": "1.5 column", "mm": 120 }, { "name": "Double column", "mm": 183 }], "minTextSize": 5, "minPPI": 300, "minPPILineArt": 600, "fontFamily": "Arial" },
+    { "name": "Cell Press", "widths": [{ "name": "Single column", "mm": 85 }, { "name": "1.5 column", "mm": 114 }, { "name": "Double column", "mm": 174 }], "minTextSize": 6, "minPPI": 300, "minPPILineArt": 1000, "fontFamily": "Arial" },
+    { "name": "Science", "widths": [{ "name": "Single column", "mm": 57 }, { "name": "Double column", "mm": 121 }, { "name": "Triple column", "mm": 184 }], "minTextSize": 6, "minPPI": 300, "minPPILineArt": 600, "fontFamily": "Helvetica" },
+    { "name": "PNAS", "widths": [{ "name": "Single column", "mm": 87 }, { "name": "1.5 column", "mm": 114 }, { "name": "Double column", "mm": 178 }], "minTextSize": 6, "minPPI": 300, "minPPILineArt": 600, "fontFamily": "Arial" },
+    { "name": "Lab default", "widths": [{ "name": "Single column", "mm": 85 }, { "name": "1.5 column", "mm": 120 }, { "name": "Double column", "mm": 175 }], "minTextSize": 6, "minPPI": 300, "minPPILineArt": 600, "fontFamily": "Arial" }
+  ]
+}

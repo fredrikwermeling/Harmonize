@@ -1,0 +1,1037 @@
+// FigureForge 2 UI controller.
+import JSZip from "jszip";
+import { importDocument, nodeText } from "./figure.js";
+import { newProject, addFigures, processProject, previewFindings, acceptFinding, rejectFinding, undoDecision, acceptOps, serializeProject, loadProjectFile, missingSources, attachPptx, decisionsFor, describeOp } from "./process.js";
+import { figureToSVG } from "./export-svg.js";
+import { figureToPDF } from "./export-pdf.js";
+import { readPptx } from "./pptx.js";
+import { FontRegistry } from "./fonts.js";
+import { ROLES, ROLE_LABELS, maxSize } from "./detect.js";
+import { CHECKS, LEVELS, defaultTemplate, normalizeTemplate, mplRcParams, plotlyPreset, sharedValues } from "./template.js";
+import { manuscriptSummary } from "./consistency.js";
+import { reportHTML, reportMarkdown } from "./report.js";
+import { packageZip, checkChangeList } from "./ai.js";
+import { instructionHeader } from "./changelist.js";
+import { pt2mm, round, boxW, boxH } from "./geom.js";
+import { hueFamily } from "./color.js";
+import { strokeRole } from "./checks.js";
+import journals from "../presets/journals.json" with { type: "json" };
+
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const mm = (pt) => round(pt2mm(pt), 1);
+
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage unavailable */ } },
+};
+
+const state = {
+  project: newProject(store.get("ff2.template") || undefined),
+  figId: null,
+  sel: null, // {kind: 'object'|'graph'|'panel', id}
+  overlay: "roles",
+  view: "after",
+  zoom: "fit",
+  tab: "checklist",
+  fonts: new FontRegistry(),
+  fontNames: [],
+  pendingPptx: [],
+  ai: null,
+  svgFontNaming: store.get("ff2.svgFontNaming") || "css",
+  preview: null, // {figId, keys, fig, changed: {before, after}, show: 'before'|'after', label}
+};
+
+// ---------- helpers ----------
+function toast(msg, ms = 2600) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.remove("show"), ms);
+}
+async function busy(text, fn) {
+  $("#busyText").textContent = text;
+  $("#busy").hidden = false;
+  await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 20)));
+  try {
+    return await fn();
+  } catch (e) {
+    console.error(e);
+    toast("Error: " + e.message, 6000);
+  } finally {
+    $("#busy").hidden = true;
+  }
+}
+// Inside the claude.ai artifact viewer, files go through its downloads capability;
+// plain anchor downloads are blocked there. Elsewhere (GitHub Pages, local) use the anchor.
+const inViewer = typeof window.claude?.use === "function";
+const viewerDownloads = inViewer ? window.claude.use("downloads").catch(() => null) : Promise.resolve(null);
+const VIEWER_EXT = /\.(gif|png|jpe?g|webp|mp4|webm|txt|json|md|docx|pptx|csv|ttf|html|svg|pdf|xlsx|zip)$/i;
+
+async function download(name, data, type = "application/octet-stream") {
+  const dl = await viewerDownloads;
+  if (dl) {
+    const filename = VIEWER_EXT.test(name) ? name : name + ".txt";
+    try {
+      await dl.save({ filename, data: data instanceof Blob ? data : new Blob([data], { type }) });
+    } catch (e) {
+      if (e?.code !== "declined") toast("Download failed: " + (e?.message || e?.code || e), 6000);
+    }
+    return;
+  }
+  if (inViewer) return toast("Downloads are not available in this view.", 6000);
+  const blob = data instanceof Blob ? data : new Blob([data], { type });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    URL.revokeObjectURL(a.href);
+    a.remove();
+  }, 1000);
+}
+const fig = () => state.project.figures.find((f) => f.id === state.figId);
+const safeName = (s) => String(s).replace(/[^\w.-]+/g, "_");
+
+// ---------- processing ----------
+function reprocess() {
+  endPreview();
+  if (state.sel?.kind === "changes") state.sel = null;
+  processProject(state.project);
+  store.set("ff2.template", state.project.template);
+  if (!fig() && state.project.figures.length) state.figId = state.project.figures[0].id;
+  render();
+}
+
+async function handleFiles(files) {
+  const list = [...files];
+  if (!list.length) return;
+  await busy("Converting…", async () => {
+    const added = [];
+    for (const f of list.filter((x) => /\.(pdf|svg)$/i.test(x.name))) {
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      const figs = importDocument(bytes, f.name);
+      addFigures(state.project, figs);
+      added.push(...figs);
+    }
+    for (const f of list.filter((x) => /\.pptx$/i.test(x.name))) {
+      const px = await readPptx(new Uint8Array(await f.arrayBuffer()));
+      state.pendingPptx.push({ name: f.name, data: px });
+    }
+    // Attach PPTX files to matching figures (now or when their PDF arrives).
+    state.pendingPptx = state.pendingPptx.filter((p) => {
+      const n = attachPptx(state.project, p.data, p.name);
+      if (n) toast(`Matched ${p.name} to ${n} figure${n > 1 ? "s" : ""}.`);
+      return !n;
+    });
+    if (state.pendingPptx.length && !added.length) toast(`${state.pendingPptx.map((p) => p.name).join(", ")}: no PDF with the same name yet. Drop the PDF saved from it.`, 5000);
+    if (added.length) state.figId = added[0].id;
+    reprocess();
+    if (added.length) toast(`Imported ${added.length} figure${added.length > 1 ? "s" : ""}.`);
+  });
+}
+
+// ---------- rendering ----------
+function render() {
+  renderFigureList();
+  renderCanvas();
+  renderTab();
+}
+
+const isIdea = (x) => x.check?.startsWith("ideas.");
+
+function counts(f) {
+  const pending = f.findings.filter((x) => x.status === "pending" && !isIdea(x)).length;
+  const flags = f.findings.filter((x) => x.status === "flag").length;
+  const auto = f.log.filter((l) => l.kind === "auto" && l.check).length;
+  return { pending, flags, auto };
+}
+
+function renderFigureList() {
+  const ul = $("#figureList");
+  const figs = state.project.figures;
+  $("#figCount").textContent = figs.length ? String(figs.length) : "";
+  ul.innerHTML = figs.map((f) => {
+    const c = counts(f);
+    return `<li data-fig="${f.id}" class="${f.id === state.figId ? "on" : ""}">
+      <span class="fname" title="${esc(f.source?.file || f.name)}">${esc(f.name)}</span>
+      <span class="fmeta"><span>${mm(f.page.w)} × ${mm(f.page.h)} mm</span>
+      ${c.pending ? `<span class="pill pending">${c.pending} to review</span>` : ""}
+      ${c.flags ? `<span class="pill flag">${c.flags} flagged</span>` : ""}
+      ${!c.pending && !c.flags ? `<span class="pill ok">clean</span>` : ""}</span></li>`;
+  }).join("");
+  const miss = missingSources(state.project);
+  $("#missingSources").innerHTML = miss.length ? `Project expects ${miss.length} more figure source${miss.length > 1 ? "s" : ""}: ${miss.map((m) => esc(m.source?.file || m.name || m.id)).join(", ")}. Drop them to reapply decisions.` : "";
+  $("#emptyState").hidden = figs.length > 0;
+  $("#canvas").hidden = figs.length === 0;
+}
+
+function roleColor(role) {
+  return `var(--r-${role || "review"})`;
+}
+
+// ---------- change preview ----------
+const r1 = (v) => Math.round(v * 10);
+function signature(o) {
+  const look = o.type === "text"
+    ? o.lines.map((l) => [r1(l.x), r1(l.y), l.runs.map((r) => [r.text, r.size.toFixed(2), r.family, r.bold, r.italic, r.color])])
+    : o.type === "path" ? [o.stroke?.width?.toFixed(3), o.stroke?.color, o.fill?.color, o.d.length] : (o.matrix || []).map(r1);
+  return JSON.stringify([o.bbox.map(r1), o.angle, look]);
+}
+
+// Objects that look different between two states of a figure, as boxes in each state.
+function changedBoxes(a, b) {
+  const sa = new Map(a.objects.map((o) => [o.id, signature(o)]));
+  const ids = b.objects.filter((o) => sa.get(o.id) !== signature(o)).map((o) => o.id);
+  const sizeChanged = Math.abs(a.page.w - b.page.w) > 0.5 || Math.abs(a.page.h - b.page.h) > 0.5;
+  const union = (f) => ids.reduce((u, id) => { const bb = f.objects.find((o) => o.id === id)?.bbox; return bb ? [Math.min(u[0], bb[0]), Math.min(u[1], bb[1]), Math.max(u[2], bb[2]), Math.max(u[3], bb[3])] : u; }, [Infinity, Infinity, -Infinity, -Infinity]);
+  const focus = { before: union(a), after: union(b) };
+  if (ids.length > 0.6 * b.objects.length || (sizeChanged && ids.length > 0.3 * b.objects.length)) {
+    return { all: true, count: ids.length, before: [], after: [] };
+  }
+  // Many small changes (e.g. every text resized) would bury the figure in outlines: compare by flipping instead.
+  if (ids.length > 12) return { all: false, many: true, count: ids.length, before: [], after: [], focus };
+  const box = (f) => ids.map((id) => f.objects.find((o) => o.id === id)?.bbox).filter(Boolean);
+  return { all: false, count: ids.length, before: box(a), after: box(b), focus };
+}
+
+function startPreview(findings, label) {
+  const f = fig();
+  if (!f || !findings.length) return;
+  const pf = previewFindings(state.project, f.id, findings);
+  state.preview = { figId: f.id, keys: findings.map((x) => x.key), fig: pf, changed: changedBoxes(f, pf), show: "after", label };
+  state.view = "after";
+  document.querySelectorAll("#viewMode button").forEach((x) => x.classList.toggle("on", x.dataset.view === "after"));
+  render();
+}
+
+// Preview a manuscript colour for a group label (null clears it); applied only on Accept.
+function previewColor(label, color) {
+  const p = state.project;
+  const has = (f) => (f.labelColors || []).some((lc) => lc.label.toLowerCase() === label);
+  const target = (fig() && has(fig()) ? fig() : p.figures.find(has)) || fig();
+  if (!target) return;
+  state.figId = target.id;
+  const apply = (map) => (color ? (map[label] = color) : delete map[label]);
+  const saved = { ...p.colorMap };
+  apply(p.colorMap);
+  let pf;
+  try {
+    pf = previewFindings(p, target.id, []);
+  } finally {
+    p.colorMap = saved;
+  }
+  const others = p.figures.filter((f) => f.id !== target.id && has(f)).length;
+  const shown = target.labelColors.find((lc) => lc.label.toLowerCase() === label)?.label || label;
+  state.preview = {
+    figId: target.id, keys: [], fig: pf, changed: changedBoxes(target, pf), show: "after",
+    label: `${color ? `Colour “${shown}” ${hueFamily(color)} (${color})` : `Remove the manuscript colour for “${shown}”`}${others ? ` — also applies to ${others} other figure${others > 1 ? "s" : ""}` : ""}`,
+    commit: () => apply(p.colorMap),
+  };
+  render();
+}
+
+// Zoom so that box (in figure pt) fills most of the canvas, and scroll it into the middle.
+function zoomTo(box, f) {
+  const wrap = $("#canvasWrap");
+  const w = Math.max(box[2] - box[0], 20), h = Math.max(box[3] - box[1], 20);
+  state.zoom = Math.max(0.3, Math.min(12, Math.min((wrap.clientWidth - 80) / (w * 1.6), (wrap.clientHeight - 80) / (h * 1.6))));
+  renderCanvas();
+  const paper = $("#paper");
+  wrap.scrollLeft = paper.offsetLeft + ((box[0] + box[2]) / 2) * state.zoom - wrap.clientWidth / 2;
+  wrap.scrollTop = paper.offsetTop + ((box[1] + box[3]) / 2) * state.zoom - wrap.clientHeight / 2;
+}
+
+function endPreview() {
+  state.preview = null;
+  $("#previewBar").hidden = true;
+}
+
+function renderPreviewBar() {
+  const bar = $("#previewBar");
+  const pv = state.preview;
+  if (!pv || pv.figId !== state.figId) {
+    bar.hidden = true;
+    return;
+  }
+  const c = pv.changed;
+  const what = c.count === 0 ? "No visible change." : c.all ? `Changes most of the figure (${c.count} objects); switch Before/After to compare.` : c.many ? `${c.count} objects change; switch Before/After to compare.` : `${c.count} object${c.count === 1 ? "" : "s"} change (outlined).`;
+  bar.hidden = false;
+  bar.innerHTML = `<div class="msg"><b>Preview</b> · ${esc(pv.label)}<br><span class="muted small">${what}</span></div>
+    <div class="seg" role="group" aria-label="Preview view"><button data-pv="before" class="${pv.show === "before" ? "on" : ""}">Before</button><button data-pv="after" class="${pv.show === "after" ? "on" : ""}">After</button></div>
+    ${c.focus && isFinite(c.focus.after[0]) ? `<button class="btn small" data-pvzoom="1" title="Zoom in on the part that changes (Ctrl/⌘ + scroll also zooms)">Zoom to change</button>` : ""}<button class="btn small ok" data-pvaccept="1">Accept</button>${pv.keys.length === 1 && !pv.commit ? `<button class="btn small bad" data-pvreject="1">Reject</button>` : ""}<button class="btn small ghost" data-pvclose="1">Close</button>`;
+}
+
+// Accept findings, then outline what changed in the new state.
+function acceptAndShow(findings, commit) {
+  const old = fig();
+  for (const x of findings) acceptFinding(state.project, x);
+  commit?.();
+  return busy("Applying…", async () => {
+    endPreview();
+    processProject(state.project);
+    store.set("ff2.template", state.project.template);
+    const now = fig();
+    const c = changedBoxes(old, now);
+    state.sel = c.after.length ? { kind: "changes", boxes: c.after } : null;
+    render();
+    toast(c.count ? `Applied. ${c.all ? "The whole figure changed" : c.many ? `${c.count} objects changed` : `${c.count} object${c.count === 1 ? "" : "s"} changed (outlined)`}.` : "Applied. No visible change.");
+  });
+}
+
+function renderCanvas() {
+  const f = fig();
+  const paper = $("#paper");
+  if (!f) {
+    paper.innerHTML = "";
+    $("#figInfo").textContent = "";
+    $("#roleLegend").innerHTML = "";
+    return;
+  }
+  renderPreviewBar();
+  const pv = state.preview && state.preview.figId === f.id ? state.preview : null;
+  const before = !pv && state.view === "before";
+  const base = state.project.bases.get(f.id);
+  const shown = pv ? (pv.show === "after" ? pv.fig : f) : before ? base : f;
+  const svg = figureToSVG(shown, { fontNaming: state.svgFontNaming });
+  const wrap = $("#canvasWrap");
+  const fitK = Math.max(0.2, Math.min((wrap.clientWidth - 64) / shown.page.w, (wrap.clientHeight - 64) / shown.page.h));
+  const k = state.zoom === "fit" ? fitK : state.zoom;
+  $("#zoomLabel").textContent = state.zoom === "fit" ? "Fit" : `${Math.round((k / (96 / 72)) * 100)}%`;
+  paper.style.width = `${shown.page.w * k}px`;
+  paper.style.height = `${shown.page.h * k}px`;
+  const overlay = pv ? marksSVG(shown, pv.show === "after" ? pv.changed.after : pv.changed.before) : before ? "" : overlaySVG(f);
+  paper.innerHTML = svg.replace(/^<\?xml[^>]*>\s*/, "").replace(/<!--.*?-->\s*/, "") + overlay;
+  $("#figInfo").textContent = `${mm(shown.page.w)} × ${mm(shown.page.h)} mm${before ? " · original import" : ""} · ${f.graphs.length} graph${f.graphs.length === 1 ? "" : "s"} · ${f.panels.length} panel${f.panels.length === 1 ? "" : "s"}`;
+  $("#roleLegend").innerHTML = state.overlay === "roles" && !before && !pv
+    ? ROLES.map((r) => `<span><i style="border-color:${roleColor(r)}"></i>${ROLE_LABELS[r]}</span>`).join("") + `<span><i style="border-color:var(--r-review);border-style:dashed"></i>Needs review</span>`
+    : "";
+}
+
+function marksSVG(f, boxes) {
+  const r = boxes.map((b) => `<rect class="changemark" x="${b[0] - 1.5}" y="${b[1] - 1.5}" width="${boxW(b) + 3}" height="${boxH(b) + 3}"/>`).join("");
+  return `<svg class="overlay" viewBox="0 0 ${f.page.w} ${f.page.h}" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">${r}</svg>`;
+}
+
+function overlaySVG(f) {
+  const parts = [];
+  const sel = state.sel;
+  if (state.overlay === "roles") {
+    for (const t of f.objects.filter((o) => o.type === "text")) {
+      const b = t.bbox;
+      const on = sel?.kind === "object" && sel.id === t.id;
+      parts.push(`<rect class="hit${t.needsReview ? " review" : ""}${on ? " sel" : ""}" data-obj="${t.id}" x="${b[0] - 0.6}" y="${b[1] - 0.6}" width="${boxW(b) + 1.2}" height="${boxH(b) + 1.2}" style="stroke:${t.needsReview ? "var(--r-review)" : roleColor(t.role)}"><title>${esc(nodeText(t))} — ${t.role ? ROLE_LABELS[t.role] : "no role"} (${Math.round((t.roleConfidence || 0) * 100)}%)</title></rect>`);
+    }
+  } else if (state.overlay === "structure") {
+    for (const p of f.panels) {
+      if (!p.bbox) continue;
+      const b = p.bbox;
+      parts.push(`<rect class="panelbox" x="${b[0]}" y="${b[1]}" width="${boxW(b)}" height="${boxH(b)}"/><text class="tag" x="${b[0] + 1}" y="${b[3] - 1.5}" fill="#d6336c">${esc(p.name)}</text>`);
+    }
+    for (const g of f.graphs) {
+      const b = g.axisBox;
+      const on = sel?.kind === "graph" && sel.id === g.id;
+      parts.push(`<rect class="graphhit" data-graph="${g.id}" x="${b[0]}" y="${b[1]}" width="${boxW(b)}" height="${boxH(b)}"><title>${esc(g.name)}</title></rect>
+        <rect class="graphbox" x="${b[0]}" y="${b[1]}" width="${boxW(b)}" height="${boxH(b)}" style="${on ? "stroke-width:2.5;stroke-dasharray:none" : ""}"/>
+        <text class="tag" x="${b[0] + 2}" y="${b[1] + 8}" fill="#1971c2">${esc(g.name.replace(/^Panel \w \/ /, ""))} · ${mm(boxW(b))}×${mm(boxH(b))} mm${g.standard ? (g.matchesStandard ? ` = ${g.standard}` : ` ≈ ${g.standard}`) : ""}</text>`);
+    }
+    for (const grp of f.groups || []) {
+      if (!grp.bbox) continue;
+      const b = grp.bbox;
+      parts.push(`<rect class="panelbox" style="stroke:#e8590c;stroke-dasharray:2 2" x="${b[0]}" y="${b[1]}" width="${boxW(b)}" height="${boxH(b)}"/><text class="tag" x="${b[0] + 1}" y="${b[1] - 1}" fill="#e8590c">${esc(grp.name)}</text>`);
+    }
+  }
+  if (sel?.kind === "changes") for (const b of sel.boxes) parts.push(`<rect class="changemark" x="${b[0] - 1.5}" y="${b[1] - 1.5}" width="${boxW(b) + 3}" height="${boxH(b) + 3}"/>`);
+  // Highlight objects of the focused finding.
+  if (sel?.kind === "objects") {
+    for (const id of sel.ids) {
+      const o = f.objects.find((x) => x.id === id);
+      if (!o) continue;
+      const b = o.bbox;
+      parts.push(`<rect class="flagmark" x="${b[0] - 1.5}" y="${b[1] - 1.5}" width="${boxW(b) + 3}" height="${boxH(b) + 3}"/>`);
+    }
+  }
+  if (sel?.kind === "object" && state.overlay !== "roles") {
+    const o = f.objects.find((x) => x.id === sel.id);
+    if (o) parts.push(`<rect class="flagmark" style="stroke:var(--accent)" x="${o.bbox[0] - 1}" y="${o.bbox[1] - 1}" width="${boxW(o.bbox) + 2}" height="${boxH(o.bbox) + 2}"/>`);
+  }
+  return `<svg class="overlay" viewBox="0 0 ${f.page.w} ${f.page.h}" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">${parts.join("")}</svg>`;
+}
+
+// ---------- tabs ----------
+function renderTab() {
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === state.tab));
+  const body = $("#tabBody");
+  const f = fig();
+  const fn = { checklist: tabChecklist, inspector: tabInspector, manuscript: tabManuscript, template: tabTemplate, ai: tabAI, export: tabExport }[state.tab];
+  body.innerHTML = fn(f);
+  if (state.tab === "template") bindTemplate(body);
+}
+
+const noFig = `<p class="muted">Import a figure to start.</p>`;
+
+function findingHTML(x) {
+  const ids = x.objects || (x.ops || []).map((o) => o.id || o.target || o.graph).filter(Boolean);
+  const previewing = state.preview?.keys.length === 1 && state.preview.keys[0] === x.key;
+  const actions = x.status === "pending"
+    ? `${x.ops?.length ? `<button class="btn small${previewing ? " primary" : ""}" data-preview="${esc(x.key)}">${previewing ? "Previewing" : "Preview"}</button>` : ""}<button class="btn small ok" data-accept="${esc(x.key)}">Accept</button><button class="btn small bad" data-reject="${esc(x.key)}">Reject</button>`
+    : x.status === "rejected" ? `<button class="btn small" data-undo="${esc(x.key)}">Undo reject</button>` : "";
+  return `<div class="finding ${x.status}${ids.length ? " clickable" : ""}" data-focus="${esc(ids.join(","))}">
+    <div class="msg">${esc(x.message)}</div>
+    <div class="meta"><span class="badge ${x.level}">${x.status === "rejected" ? "rejected" : x.level}</span>${x.panel ? `<span>Panel ${esc(x.panel)}</span>` : ""}<span class="spacer"></span>${actions}</div></div>`;
+}
+
+function tabChecklist(f) {
+  if (!f) return noFig;
+  const c = counts(f);
+  const dec = decisionsFor(state.project, f.id);
+  const autos = f.log.filter((l) => l.kind === "auto");
+  const accepted = dec.accepted;
+  const areas = [...new Set(CHECKS.map((x) => x.area)), "Other"];
+  const open = f.findings.filter((x) => x.status !== "rejected");
+  const rejected = f.findings.filter((x) => x.status === "rejected");
+  let html = `<div class="summary-bar"><span class="pill pending">${c.pending} to review</span><span class="pill flag">${c.flags} flagged</span>${c.auto ? `<span class="pill ok">${c.auto} auto-fixed</span>` : ""}<span class="pill">${accepted.length} accepted</span></div>`;
+  if (c.pending) html += `<div class="row" style="margin-bottom:8px"><button class="btn small" id="previewAll">Preview all suggestions</button><button class="btn small" id="acceptAll">Accept all</button></div><p class="tiny muted" style="margin:0 0 4px">“Accept all” leaves out the optional ideas.</p><p class="tiny muted" style="margin:0 0 8px">Nothing in the figure changes until you accept. Preview shows each change with the affected parts outlined.</p>`;
+  for (const area of areas) {
+    const items = open.filter((x) => x.area === area);
+    if (!items.length) continue;
+    items.sort((a, b) => (a.status === "pending" ? 0 : 1) - (b.status === "pending" ? 0 : 1));
+    html += `<details class="group" open><summary><span class="lbl">${esc(area)}</span><span class="muted small">${items.length}</span></summary>${items.map(findingHTML).join("")}</details>`;
+  }
+  if (!open.length) html += `<p class="okc">No open findings. This figure matches the template.</p>`;
+  const styleAutos = autos.filter((l) => l.check), cleanup = autos.filter((l) => !l.check);
+  if (styleAutos.length) html += `<details class="group"><summary><span class="lbl">Applied automatically (template level “auto”)</span><span class="muted small">${styleAutos.length}</span></summary>${styleAutos.map((l) => `<div class="finding auto"><div class="msg">${esc(l.text)}</div></div>`).join("")}</details>`;
+  html += `<details class="group"><summary><span class="lbl">File cleanup (no visible change)</span><span class="muted small">${cleanup.length}</span></summary>${cleanup.map((l) => `<div class="finding auto"><div class="msg">${esc(l.text)}</div></div>`).join("") || `<p class="muted">Nothing.</p>`}</details>`;
+  html += `<details class="group"><summary><span class="lbl">Accepted</span><span class="muted small">${accepted.length}</span></summary>${accepted.map((a) => `<div class="finding accepted"><div class="msg">${a.source === "ai" ? "<b>AI</b> · " : a.source === "manual" ? "<b>Manual</b> · " : ""}${esc(a.message)}</div><div class="meta"><span class="spacer"></span><button class="btn small" data-undo="${esc(a.key)}">Undo</button></div></div>`).join("") || `<p class="muted">Nothing yet.</p>`}</details>`;
+  if (rejected.length) html += `<details class="group"><summary><span class="lbl">Rejected</span><span class="muted small">${rejected.length}</span></summary>${rejected.map(findingHTML).join("")}</details>`;
+  if (f.warnings?.length) html += `<h3>Conversion notes</h3>${f.warnings.map((w) => `<p class="small muted">${esc(w)}</p>`).join("")}`;
+  return html;
+}
+
+function tabInspector(f) {
+  if (!f) return noFig;
+  const sel = state.sel;
+  if (!sel || sel.kind === "objects") return `<p class="muted">Click a text in the figure (Text roles overlay) or a graph (Graphs &amp; panels overlay) to inspect and correct it.</p>${reviewList(f)}`;
+  if (sel.kind === "graph") {
+    const g = f.graphs.find((x) => x.id === sel.id);
+    if (!g) return `<p class="muted">Graph no longer exists.</p>`;
+    const w = mm(boxW(g.axisBox)), h = mm(boxH(g.axisBox));
+    return `<h3>Graph</h3>
+      <label class="field">Name (Illustrator group)<span class="row"><input type="text" id="gName" value="${esc(g.name)}" style="flex:1"><button class="btn small" id="gRename">Rename</button></span></label>
+      <dl class="kv" style="margin-top:10px"><dt>ID</dt><dd><code>${g.id}</code></dd><dt>Panel</dt><dd>${esc(g.panel || "–")}</dd>
+      <dt>Axis box</dt><dd>${w} × ${h} mm</dd><dt>Nearest size</dt><dd>${esc(g.standard || "–")} ${g.matchesStandard ? '<span class="okc">matches</span>' : '<span class="badc">differs</span>'}</dd>
+      <dt>Ticks</dt><dd>${g.ticks.x.length} x, ${g.ticks.y.length} y · ${mm(g.ticks.length)} mm ${g.ticks.dir}</dd>
+      <dt>Parts</dt><dd>${Object.entries(g.members).map(([k, v]) => `${k} ${v.length}`).join(", ")}</dd></dl>
+      <h3>Resize axis box</h3><div class="row">${state.project.template.graphSizes.map((s) => `<button class="btn small" data-gsize="${esc(s.name)}">${esc(s.name)} · ${s.w}×${s.h}</button>`).join("")}</div>
+      <p class="small muted">Geometry is scaled; text and strokes are reset to the template, ticks keep their length.</p>`;
+  }
+  const o = f.objects.find((x) => x.id === sel.id);
+  if (!o) return `<p class="muted">Object no longer exists.</p>`;
+  if (o.type === "text") {
+    const r = o.lines[0].runs[0];
+    return `<h3>Text</h3>
+      <label class="field">Content<span class="row"><input type="text" id="tText" value="${esc(nodeText(o).replace(/\n/g, "\\n"))}" style="flex:1"><button class="btn small" id="tSetText">Set</button></span></label>
+      <label class="field" style="margin-top:8px">Role ${o.needsReview ? '<span class="badc">needs review</span>' : ""}<span class="row"><select id="tRole">${ROLES.map((x) => `<option value="${x}" ${x === o.role ? "selected" : ""}>${ROLE_LABELS[x]}</option>`).join("")}</select>
+      <span class="muted small">confidence ${Math.round((o.roleConfidence || 0) * 100)}%${o.roleOverride ? " · set manually" : ""}</span></span></label>
+      <dl class="kv" style="margin-top:10px"><dt>ID</dt><dd><code>${o.id}</code></dd><dt>Font</dt><dd>${esc(r.family)} ${round(maxSize(o), 2)} pt${r.bold ? " bold" : ""}${r.italic ? " italic" : ""}</dd>
+      <dt>Template</dt><dd>${o.role ? `${state.project.template.roles[o.role].size} pt` : "–"}</dd>
+      <dt>Original</dt><dd>${esc(o.original?.family)} ${o.original?.size} pt (as imported)</dd>
+      ${o.pptx ? `<dt>PowerPoint</dt><dd>${esc(o.pptx.font || "theme font")} ${o.pptx.size ?? "?"} pt · shape “${esc(o.pptx.shape)}”</dd>` : ""}
+      <dt>Panel / graph</dt><dd>${esc(o.panel || "–")} / ${esc(f.graphs.find((g) => g.id === o.graph)?.name || "–")}${o.axis ? ` (${o.axis} axis)` : ""}</dd>
+      <dt>Position</dt><dd>${mm(o.bbox[0])}, ${mm(o.bbox[1])} mm · ${o.angle}°</dd></dl>
+      <h3>Style override</h3><div class="row"><label class="field inline">Size <input type="number" id="tSize" step="0.5" min="2" value="${round(maxSize(o), 2)}"></label>
+      <label class="field inline"><input type="checkbox" id="tBold" ${r.bold ? "checked" : ""}> Bold</label><label class="field inline"><input type="checkbox" id="tItalic" ${r.italic ? "checked" : ""}> Italic</label>
+      <button class="btn small" id="tStyle">Apply</button></div>`;
+  }
+  if (o.type === "path") {
+    return `<h3>Shape</h3><dl class="kv"><dt>ID</dt><dd><code>${o.id}</code></dd><dt>Line role</dt><dd>${strokeRole(f, o)}</dd>
+      <dt>Fill</dt><dd>${o.fill ? `<span class="sw" style="background:${o.fill.color}"></span>${o.fill.color}${o.fill.alpha < 1 ? ` (${Math.round(o.fill.alpha * 100)}%)` : ""}` : "none"}</dd>
+      <dt>Stroke</dt><dd>${o.stroke ? `<span class="sw" style="background:${o.stroke.color}"></span>${o.stroke.color} · ${round(o.stroke.width, 3)} pt` : "none"}</dd>
+      <dt>Size</dt><dd>${mm(boxW(o.bbox))} × ${mm(boxH(o.bbox))} mm</dd>${o.name ? `<dt>Name</dt><dd>${esc(o.name)}</dd>` : ""}</dl>`;
+  }
+  const info = f.images.find((i) => i.id === o.id) || {};
+  return `<h3>Image</h3><dl class="kv"><dt>ID</dt><dd><code>${o.id}</code></dd><dt>Pixels</dt><dd>${o.pxW} × ${o.pxH}</dd><dt>Printed</dt><dd>${round(info.wMM, 1)} × ${round(info.hMM, 1)} mm</dd><dt>Resolution</dt><dd>${info.ppi} ppi</dd><dt>Kind</dt><dd>${esc(info.kind || "–")}</dd></dl><p class="small muted">Raster images are never altered, only checked.</p>`;
+}
+
+function reviewList(f) {
+  const r = f.objects.filter((o) => o.type === "text" && o.needsReview);
+  if (!r.length) return "";
+  return `<h3>Roles to review (${r.length})</h3>${r.map((t) => `<div class="finding flag clickable" data-select="${t.id}"><div class="msg">“${esc(nodeText(t))}” — ${t.role ? ROLE_LABELS[t.role] : "no role"}? (${Math.round((t.roleConfidence || 0) * 100)}%)</div></div>`).join("")}`;
+}
+
+function tabManuscript() {
+  const p = state.project;
+  if (!p.figures.length) return noFig;
+  const s = manuscriptSummary(p);
+  const ok = (b) => (b ? `<span class="okc">✓</span>` : `<span class="badc">✗</span>`);
+  const sw = (c) => `<span class="sw" style="background:${c}"></span>`;
+  let html = `<h3>Group colors</h3>`;
+  html += s.colors.length ? `<table class="t"><tr><th>Label</th><th>Used</th><th>Set one color</th></tr>${s.colors.map((c) => `<tr><td>${esc(c.label)} ${ok(c.consistent)}</td><td>${c.uses.map((u) => `${sw(u.color)}<span class="small">${esc(u.figure)}${u.panel ? " " + esc(u.panel) : ""}</span>`).join("<br>")}</td>
+      <td><span class="row"><input type="color" data-cmap="${esc(c.label.toLowerCase())}" value="${c.mapped || c.distinct[0]}">${c.mapped ? `<button class="btn small" data-cmapclear="${esc(c.label.toLowerCase())}">Clear</button>` : `<button class="btn small" data-cmapset="${esc(c.label.toLowerCase())}" data-color="${p.context?.majorityColor?.[c.label.toLowerCase()] || c.distinct[0]}">Use ${hueFamily(p.context?.majorityColor?.[c.label.toLowerCase()] || c.distinct[0])}</button>`}</span></td></tr>`).join("")}</table>
+      <p class="small muted">The color mapping is saved in the project and applied to every figure.</p>` : `<p class="muted">No group labels with colors detected (legend entries or labels under bars).</p>`;
+  html += `<h3>Graph sizes</h3><p>${Object.entries(s.sizeCounts).map(([k, v]) => `<span class="pill">${esc(k)}: ${v}</span>`).join(" ") || "No graphs detected."}</p>`;
+  if (s.graphs.length) html += `<table class="t"><tr><th>Figure</th><th>Graph</th><th>Axis box</th><th>Std</th></tr>${s.graphs.map((g) => `<tr><td>${esc(g.figure)}</td><td>${esc(g.graph)}</td><td>${g.w} × ${g.h}</td><td>${esc(g.standard)} ${ok(g.ok)}</td></tr>`).join("")}</table>`;
+  html += `<h3>Terminology</h3>${s.terminology.length ? s.terminology.map((t) => `<p>${t.used.map((u) => `“${esc(u.variant)}” <span class="muted small">(${esc(u.figures.join(", "))})</span>`).join(" vs ")}</p>`).join("") : `<p class="muted">No variant spellings found.</p>`}`;
+  html += `<h3>Panel letters</h3><table class="t"><tr><th>Figure</th><th>Letters</th><th>Sizes</th><th>OK</th></tr>${s.letters.map((l) => `<tr><td>${esc(l.figure)}</td><td>${esc(l.letters || "–")}</td><td>${l.sizes.join(", ") || "–"} pt</td><td>${ok(l.ok)}</td></tr>`).join("")}</table>`;
+  html += `<h3>Figure widths</h3><table class="t"><tr><th>Figure</th><th>Size (mm)</th><th>OK</th></tr>${s.widths.map((w) => `<tr><td>${esc(w.figure)}</td><td>${w.w} × ${w.h}</td><td>${ok(w.ok)}</td></tr>`).join("")}</table>`;
+  return html;
+}
+
+function tabTemplate() {
+  const t = state.project.template;
+  const num = (path, v, step = 0.05) => `<input type="number" data-tpl="${path}" value="${v}" step="${step}">`;
+  const lvl = (id) => `<select data-level="${id}">${LEVELS.map((l) => `<option ${t.levels[id] === l ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+  const house = t.styleSource !== "template";
+  return `<div class="row spread"><input type="text" data-tpl="name" value="${esc(t.name)}" style="flex:1"></div>
+    <div class="row" style="margin:6px 0"><label class="btn small">Load template<input type="file" id="loadTemplate" accept=".json" hidden></label><button class="btn small" id="saveTemplate">Save template</button><button class="btn small" id="resetTemplate">Reset to defaults</button></div>
+    <p class="small muted">A template has two kinds of settings: <b>journal requirements</b> (hard limits from the journal's author guidelines) and <b>your house style</b> (choices for a consistent look; no journal requires them).</p>
+
+    <h2 class="tpl-h">1 · Journal requirements</h2>
+    <div class="row"><select id="journalPreset" style="flex:1"><option value="">Fill in from a journal…</option>${journals.journals.map((j, i) => `<option value="${i}">${esc(j.name)}</option>`).join("")}</select></div>
+    <p class="tiny muted">Presets set the column widths, minimum text size and image resolution. They are starting points from memory: check the journal's current author guidelines before submission.</p>
+    <h3>Column widths (mm)</h3><p class="tiny muted">The figure is suggested to be scaled to the nearest of these.</p><div class="grid3">${t.widths.map((w, i) => `<input type="text" data-tpl="widths.${i}.name" value="${esc(w.name)}">${num(`widths.${i}.mm`, w.mm, 1)}<button class="btn small" data-delwidth="${i}">✕</button>`).join("")}</div>
+    <div class="row" style="margin-top:4px"><button class="btn small" id="addWidth">Add width</button><span class="small muted">tolerance</span>${num("widthTolerance", t.widthTolerance, 0.5)}</div>
+    <h3>Minimums</h3><p class="tiny muted">Nothing smaller is allowed in print. These are limits, not target sizes.</p><div class="grid2">
+      <span>Smallest text (pt)</span>${num("minTextSize", t.minTextSize, 0.5)}
+      <span>Thinnest line (pt)</span>${num("minLineWidth", t.minLineWidth)}
+      <span>Image resolution (ppi)</span>${num("images.minPPI", t.images.minPPI, 50)}
+      <span>Line-art resolution (ppi)</span>${num("images.minPPILineArt", t.images.minPPILineArt, 50)}</div>
+
+    <h2 class="tpl-h">2 · Your house style</h2>
+    <h3>Text sizes and line widths</h3><select data-tpl="styleSource" style="width:100%"><option value="figures" ${house ? "selected" : ""}>Follow my figures: only make outliers match the others (recommended)</option><option value="template" ${!house ? "selected" : ""}>Use the fixed sizes below for every figure</option></select>
+    <p class="tiny muted">${house ? "The app looks at what most of your figures use and only suggests changes to the ones that differ. The fixed sizes below are then only used for the PowerPoint, matplotlib and Plotly presets." : "Every text and line is compared to the sizes below."}</p>
+    <div class="grid2"><span>Font family</span><select data-tpl="fontFamily">${["Arial", "Helvetica"].map((f) => `<option ${t.fontFamily === f ? "selected" : ""}>${f}</option>`).join("")}</select></div>
+    <details ${house ? "" : "open"}><summary class="small">Fixed sizes${house ? " (not used for checks)" : ""}</summary>
+    <h3>Text (pt)</h3><div class="grid2">${ROLES.map((r) => `<span>${ROLE_LABELS[r]}</span>${num(`roles.${r}.size`, t.roles[r].size, 0.5)}`).join("")}</div>
+    <h3>Lines (pt)</h3><div class="grid3">${Object.keys(t.lines).map((k) => `<span>${k}</span>${num(`lines.${k}.width`, t.lines[k].width)}<select data-tpl="lines.${k}.mode"><option ${t.lines[k].mode === "exact" ? "selected" : ""}>exact</option><option ${t.lines[k].mode === "minimum" ? "selected" : ""}>minimum</option></select>`).join("")}</div>
+    </details>
+    <h3>Panel letters</h3><div class="grid2">
+      <span>Bold</span><input type="checkbox" data-tplb="roles.panel_letter.bold" ${t.roles.panel_letter.bold ? "checked" : ""}>
+      <span>Uppercase</span><input type="checkbox" data-tplb="roles.panel_letter.uppercase" ${t.roles.panel_letter.uppercase ? "checked" : ""}></div>
+    <h3>Ticks</h3><p class="tiny muted">Graphs whose ticks already match each other are left alone; this length is used when they don't.</p><div class="grid3">
+      <span>Length (mm)</span>${num("tick.lengthMM", t.tick.lengthMM, 0.1)}<select data-tpl="tick.direction"><option ${t.tick.direction === "out" ? "selected" : ""}>out</option><option ${t.tick.direction === "in" ? "selected" : ""}>in</option></select></div>
+    <h3>Graph sizes (plot area, mm)</h3><p class="tiny muted">Your standard plot-area sizes; graphs are compared to the nearest one (tolerance ${t.graphSizeTolerance} mm).</p><div class="grid3" style="grid-template-columns:50px auto auto auto">${t.graphSizes.map((g, i) => `<input type="text" data-tpl="graphSizes.${i}.name" value="${esc(g.name)}">${num(`graphSizes.${i}.w`, g.w, 1)}${num(`graphSizes.${i}.h`, g.h, 1)}<button class="btn small" data-delsize="${i}">✕</button>`).join("")}</div>
+    <div class="row" style="margin-top:4px"><button class="btn small" id="addSize">Add size</button><span class="small muted">tolerance (mm)</span>${num("graphSizeTolerance", t.graphSizeTolerance, 0.5)}</div>
+    <h3>Notation</h3><div class="grid2">
+      <span>P value letter</span><select data-tpl="notation.p"><option ${t.notation.p === "P" ? "selected" : ""}>P</option><option ${t.notation.p === "p" ? "selected" : ""}>p</option></select>
+      <span>Spaces around = and &lt;</span><input type="checkbox" data-tplb="notation.pSpaces" ${t.notation.pSpaces ? "checked" : ""}>
+      <span>Units</span><select data-tpl="notation.units"><option value="" ${!t.notation.units ? "selected" : ""}>majority in manuscript</option><option value="paren" ${t.notation.units === "paren" ? "selected" : ""}>Time (h)</option><option value="bracket" ${t.notation.units === "bracket" ? "selected" : ""}>Time [h]</option><option value="comma" ${t.notation.units === "comma" ? "selected" : ""}>Time, h</option></select></div>
+    <h3>Check levels</h3><p class="tiny muted">auto = applied and listed in the report · suggest = proposed with an accept button · flag = reported only</p>
+    <div class="grid2">${CHECKS.map((c) => `<span class="small">${esc(c.label)}</span>${lvl(c.id)}`).join("")}</div>
+    <h3>Terminology groups</h3><p class="tiny muted">One group per line, preferred spelling first, comma-separated.</p>
+    <textarea id="tplTerms">${esc(t.terminology.map((g) => g.join(", ")).join("\n"))}</textarea>
+    <h3>Gene symbols (italic) / protein names (roman)</h3>
+    <div class="row"><textarea id="tplGenes" placeholder="Myc, Trp53, Cd8a" style="min-height:50px">${esc(t.geneSymbols.join(", "))}</textarea><textarea id="tplProteins" placeholder="MYC, p53, CD8" style="min-height:50px">${esc(t.proteinNames.join(", "))}</textarea></div>`;
+}
+
+function setPath(obj, path, value) {
+  const keys = path.split(".");
+  let o = obj;
+  for (const k of keys.slice(0, -1)) o = o[k];
+  o[keys[keys.length - 1]] = value;
+}
+
+let tplTimer;
+function templateChanged() {
+  clearTimeout(tplTimer);
+  tplTimer = setTimeout(() => busy("Reprocessing…", async () => {
+    state.project.template = normalizeTemplate(state.project.template);
+    reprocess();
+  }), 250);
+}
+
+function bindTemplate(body) {
+  const t = state.project.template;
+  body.querySelectorAll("[data-tpl]").forEach((el) => el.addEventListener("change", () => {
+    const v = el.type === "number" ? parseFloat(el.value) : el.value;
+    if (el.type === "number" && !isFinite(v)) return;
+    setPath(t, el.dataset.tpl, el.dataset.tpl === "notation.units" && !v ? null : v);
+    templateChanged();
+  }));
+  body.querySelectorAll("[data-tplb]").forEach((el) => el.addEventListener("change", () => {
+    setPath(t, el.dataset.tplb, el.checked);
+    templateChanged();
+  }));
+  body.querySelectorAll("[data-level]").forEach((el) => el.addEventListener("change", () => {
+    t.levels[el.dataset.level] = el.value;
+    templateChanged();
+  }));
+  const list = (s) => s.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
+  $("#tplTerms", body).addEventListener("change", (e) => {
+    t.terminology = e.target.value.split("\n").map((l) => l.split(",").map((x) => x.trim()).filter(Boolean)).filter((g) => g.length > 1);
+    templateChanged();
+  });
+  $("#tplGenes", body).addEventListener("change", (e) => ((t.geneSymbols = list(e.target.value)), templateChanged()));
+  $("#tplProteins", body).addEventListener("change", (e) => ((t.proteinNames = list(e.target.value)), templateChanged()));
+  $("#journalPreset", body).addEventListener("change", (e) => {
+    const j = journals.journals[+e.target.value];
+    if (!j) return;
+    Object.assign(t, { name: j.name, widths: j.widths.map((w) => ({ ...w })), minTextSize: j.minTextSize, fontFamily: j.fontFamily });
+    t.images = { minPPI: j.minPPI, minPPILineArt: j.minPPILineArt };
+    toast(`${j.name} preset applied. Verify against the current author guidelines.`);
+    templateChanged();
+    renderTab();
+  });
+}
+
+function tabAI() {
+  const p = state.project;
+  if (!p.figures.length) return noFig;
+  const ai = state.ai;
+  let diff = "";
+  if (ai) {
+    const okN = ai.results.filter((r) => r.ok).length;
+    diff = `<h3>Change list (${okN} valid of ${ai.results.length})</h3>
+      ${ai.results.map((r, i) => `<div class="diff-op"><input type="checkbox" data-aiop="${i}" ${r.ok && ai.checked.has(i) ? "checked" : ""} ${r.ok ? "" : "disabled"}>
+        <div><div>${r.ok ? esc(describeOp(r.op)) + diffDetail(r.op) : `<code>${esc(JSON.stringify(r.op))}</code>`}</div>${r.op?.reason ? `<div class="muted small">${esc(r.op.reason)}</div>` : ""}${r.errors.map((e) => `<div class="err">${esc(e)}</div>`).join("")}</div></div>`).join("")}
+      <div class="row" style="margin-top:8px"><button class="btn primary small" id="aiApply" ${okN ? "" : "disabled"}>Apply selected</button><button class="btn small" id="aiDiscard">Discard</button></div>`;
+  }
+  return `<p>AI never edits the figure. It returns decisions as a change list; the app validates and applies them, so every change is reproducible and reviewable.</p>
+    <h3>1 · Export package</h3><p class="small muted">A JSON file with every text, graph, group and color (stable IDs, roles, confidence, findings) plus a PNG preview per figure, and instructions for the model.</p>
+    <div class="row"><button class="btn" id="aiExport">Download AI package (.zip)</button><button class="btn small ghost" id="aiCopyHeader">Copy instructions</button></div>
+    <h3>2 · Ask a model</h3><p class="small muted">Attach the JSON and previews to Claude (or any model) and ask, for example, to classify texts that need review, name panels and graphs, or check gene/protein naming.</p>
+    <h3>3 · Import change list</h3><textarea id="aiInput" placeholder='[{"op":"set_role","figure":"…","id":"…","role":"axis_title"}]'>${esc(ai?.text || "")}</textarea>
+    <div class="row" style="margin-top:6px"><button class="btn" id="aiValidate">Validate</button><label class="btn small ghost">Load .json<input type="file" id="aiFile" accept=".json,.txt" hidden></label></div>
+    ${diff}`;
+}
+
+function diffDetail(op) {
+  const f = state.project.figures.find((x) => x.id === op.figure);
+  if (!f) return "";
+  const o = op.id && f.objects.find((x) => x.id === op.id);
+  if (o?.type === "text") {
+    if (op.op === "set_role") return ` <span class="muted small">“${esc(nodeText(o))}”: ${esc(o.role ? ROLE_LABELS[o.role] : "none")} → ${esc(ROLE_LABELS[op.role])}</span>`;
+    if (op.op === "set_text") return ` <span class="muted small">was “${esc(nodeText(o))}”</span>`;
+    return ` <span class="muted small">“${esc(nodeText(o))}”</span>`;
+  }
+  return ` <span class="muted small">${esc(f.name)}</span>`;
+}
+
+function tabExport(f) {
+  const p = state.project;
+  return `<h3>Current figure</h3>${f ? `<p class="small">${esc(f.name)} · ${mm(f.page.w)} × ${mm(f.page.h)} mm</p>
+    <div class="row"><button class="btn" data-exp="svg">SVG</button><button class="btn" data-exp="pdf">PDF</button><button class="btn small ghost" data-exp="panels">Per-panel SVG + PDF (.zip)</button></div>` : noFig}
+    <h3>All figures</h3><div class="row"><button class="btn primary" id="exportAll2" ${p.figures.length ? "" : "disabled"}>SVG + PDF + report (.zip)</button></div>
+    <label class="field inline" style="margin-top:8px">SVG font names <select id="svgFontNaming"><option value="css" ${state.svgFontNaming === "css" ? "selected" : ""}>CSS (Arial + weight)</option><option value="postscript" ${state.svgFontNaming === "postscript" ? "selected" : ""}>PostScript (ArialMT, Arial-BoldMT)</option></select></label>
+    <p class="tiny muted">SVG: real text, named groups (Panel A / Graph 1 / Axis labels…) as Illustrator layers, size in mm. PDF: fonts embedded and subset, text editable. ${state.fontNames.length ? "PDF fonts: " + esc(state.fontNames.join(", ")) : "Load Arial font files in the sidebar so the PDF embeds Arial rather than a Helvetica clone."}</p>
+    <h3>Report</h3><div class="row"><button class="btn" id="reportHtml" ${p.figures.length ? "" : "disabled"}>Open HTML report</button><button class="btn" id="reportMd" ${p.figures.length ? "" : "disabled"}>Markdown</button></div>
+    <h3>Source-side settings</h3><p class="small muted">Half the problem is solved before the app runs. Ship these to every figure source:</p>
+    <div class="stack">
+      ${inViewer ? `<p class="tiny muted">PowerPoint templates (175 mm and 85 mm) are in the app's <code>presets/</code> folder.</p>` : `<div class="row"><a class="btn small" href="presets/FigureForge_template_175mm.pptx" download>PowerPoint template 175 mm</a><a class="btn small" href="presets/FigureForge_template_85mm.pptx" download>85 mm</a></div>`}
+      <div class="row"><button class="btn small" id="dlRc">matplotlib rcParams (.py)</button><button class="btn small" id="dlPlotly">Plotly preset (.js)</button><button class="btn small" id="dlValues">Template values (.json)</button></div>
+      <p class="tiny muted">Prism: export graphs as EMF or PDF and insert them (not copy-paste); set fonts to the template sizes. Lab apps (Correlate, Enrich, CytoPilot): export SVG with real text, the template font in pt, width in mm.</p>
+    </div>`;
+}
+
+// ---------- events ----------
+function bindGlobal() {
+  const dz = $("#dropzone");
+  $("#fileInput").addEventListener("change", (e) => handleFiles(e.target.files).then(() => (e.target.value = "")));
+  for (const el of [dz, document.body]) {
+    el.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dz.classList.add("over");
+    });
+    el.addEventListener("dragleave", (e) => {
+      if (e.target === dz || e.target === document.body) dz.classList.remove("over");
+    });
+    el.addEventListener("drop", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dz.classList.remove("over");
+      handleFiles(e.dataTransfer.files);
+    });
+  }
+  $("#figureList").addEventListener("click", (e) => {
+    const li = e.target.closest("[data-fig]");
+    if (!li) return;
+    state.figId = li.dataset.fig;
+    state.sel = null;
+    endPreview();
+    render();
+  });
+  $("#projectName").addEventListener("change", (e) => (state.project.name = e.target.value || "Manuscript"));
+  // Reset: a second click within 4 s confirms (no browser dialog). Loaded font files are kept.
+  let resetArmed = null;
+  $("#resetApp").addEventListener("click", (e) => {
+    const b = e.currentTarget;
+    if (!resetArmed) {
+      b.textContent = "Click again to reset";
+      b.classList.add("bad");
+      resetArmed = setTimeout(() => {
+        resetArmed = null;
+        b.textContent = "Reset";
+        b.classList.remove("bad");
+      }, 4000);
+      return;
+    }
+    clearTimeout(resetArmed);
+    resetArmed = null;
+    b.textContent = "Reset";
+    b.classList.remove("bad");
+    for (const k of ["ff2.template", "ff2.svgFontNaming"]) {
+      try { localStorage.removeItem(k); } catch { /* storage unavailable */ }
+    }
+    Object.assign(state, { project: newProject(), figId: null, sel: null, overlay: "roles", view: "after", zoom: "fit", tab: "checklist", pendingPptx: [], ai: null, svgFontNaming: "css" });
+    endPreview();
+    $("#projectName").value = state.project.name;
+    document.querySelectorAll("#overlayMode button").forEach((x) => x.classList.toggle("on", x.dataset.mode === "roles"));
+    document.querySelectorAll("#viewMode button").forEach((x) => x.classList.toggle("on", x.dataset.view === "after"));
+    render();
+    toast("Reset: figures, decisions and template cleared. Loaded font files are kept.", 4000);
+  });
+  $("#saveProject").addEventListener("click", () => {
+    download(`${safeName(state.project.name)}.figureforge.json`, JSON.stringify(serializeProject(state.project), null, 2), "application/json");
+  });
+  $("#openProject").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      state.project = loadProjectFile(JSON.parse(await file.text()), state.project);
+      $("#projectName").value = state.project.name;
+      reprocess();
+      const miss = missingSources(state.project).length;
+      toast(`Project loaded.${miss ? ` Drop the ${miss} figure source file${miss > 1 ? "s" : ""} to reapply decisions.` : ""}`, 4000);
+    } catch (err) {
+      toast("Could not open project: " + err.message, 5000);
+    }
+    e.target.value = "";
+  });
+  $("#exportAll").addEventListener("click", exportAll);
+  $("#fontInput").addEventListener("change", async (e) => {
+    for (const f of e.target.files) {
+      const data = new Uint8Array(await f.arrayBuffer());
+      state.fonts.addFile(f.name, data);
+      state.fontNames.push(f.name.replace(/\.(ttf|otf)$/i, ""));
+      await saveFont(f.name, data);
+    }
+    updateFontStatus();
+    e.target.value = "";
+  });
+
+  $("#overlayMode").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    state.overlay = b.dataset.mode;
+    document.querySelectorAll("#overlayMode button").forEach((x) => x.classList.toggle("on", x === b));
+    renderCanvas();
+  });
+  $("#viewMode").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    state.view = b.dataset.view;
+    endPreview();
+    document.querySelectorAll("#viewMode button").forEach((x) => x.classList.toggle("on", x === b));
+    renderCanvas();
+  });
+  document.querySelector(".zoom").addEventListener("click", (e) => {
+    const z = e.target.closest("[data-zoom]")?.dataset.zoom;
+    if (!z) return;
+    const f = fig();
+    if (!f) return;
+    const wrap = $("#canvasWrap");
+    const cur = state.zoom === "fit" ? Math.min((wrap.clientWidth - 64) / f.page.w, (wrap.clientHeight - 64) / f.page.h) : state.zoom;
+    state.zoom = z === "fit" ? "fit" : Math.max(0.3, Math.min(12, cur * (z === "+" ? 1.25 : 0.8)));
+    renderCanvas();
+  });
+  window.addEventListener("resize", () => state.zoom === "fit" && renderCanvas());
+  // Ctrl/⌘ + scroll (or trackpad pinch) zooms around the pointer.
+  $("#canvasWrap").addEventListener("wheel", (e) => {
+    const f = fig();
+    if (!f || !(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    const wrap = e.currentTarget;
+    const paper = $("#paper");
+    const cur = paper.offsetWidth / (state.preview?.figId === f.id && state.preview.show === "after" ? state.preview.fig.page.w : f.page.w);
+    const next = Math.max(0.3, Math.min(12, cur * Math.exp(-e.deltaY * 0.002)));
+    const r = wrap.getBoundingClientRect();
+    const px = (wrap.scrollLeft + e.clientX - r.left - paper.offsetLeft) / cur, py = (wrap.scrollTop + e.clientY - r.top - paper.offsetTop) / cur;
+    state.zoom = next;
+    renderCanvas();
+    wrap.scrollLeft = paper.offsetLeft + px * next - (e.clientX - r.left);
+    wrap.scrollTop = paper.offsetTop + py * next - (e.clientY - r.top);
+  }, { passive: false });
+
+  $("#paper").addEventListener("click", (e) => {
+    const obj = e.target.closest("[data-obj]")?.dataset.obj;
+    const graph = e.target.closest("[data-graph]")?.dataset.graph;
+    if (obj) state.sel = { kind: "object", id: obj };
+    else if (graph) state.sel = { kind: "graph", id: graph };
+    else return;
+    state.tab = "inspector";
+    renderCanvas();
+    renderTab();
+  });
+
+  $("#tabs").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    state.tab = b.dataset.tab;
+    renderTab();
+  });
+
+  $("#previewBar").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    const pv = state.preview;
+    if (!b || !pv) return;
+    if (b.dataset.pv) {
+      pv.show = b.dataset.pv;
+      return renderCanvas();
+    }
+    if (b.dataset.pvzoom) return zoomTo(pv.show === "after" ? pv.changed.focus.after : pv.changed.focus.before, pv.show === "after" ? pv.fig : fig());
+    if (b.dataset.pvclose) {
+      endPreview();
+      return render();
+    }
+    const items = pv.keys.map(findFinding).filter(Boolean);
+    if (b.dataset.pvaccept) return acceptAndShow(items, pv.commit);
+    if (b.dataset.pvreject) {
+      for (const x of items) rejectFinding(state.project, x);
+      endPreview();
+      return reprocess();
+    }
+  });
+  $("#tabBody").addEventListener("click", onTabClick);
+  $("#tabBody").addEventListener("change", onTabChange);
+}
+
+function findFinding(key) {
+  return fig()?.findings.find((x) => x.key === key);
+}
+
+async function onTabClick(e) {
+  const t = e.target;
+  const p = state.project;
+  const f = fig();
+  const data = (k) => t.closest(`[data-${k}]`)?.dataset[k];
+  if (data("preview")) return startPreview([findFinding(data("preview"))], findFinding(data("preview")).message);
+  if (t.id === "previewAll") {
+    const all = f.findings.filter((y) => y.status === "pending" && y.ops?.length && !isIdea(y));
+    return busy("Preparing preview…", async () => startPreview(all, `All ${all.length} suggestions in ${f.name}`));
+  }
+  if (data("accept")) return acceptAndShow([findFinding(data("accept"))]);
+  if (data("reject")) {
+    rejectFinding(p, findFinding(data("reject")));
+    if (state.preview?.keys.includes(data("reject"))) endPreview();
+    return reprocess();
+  }
+  if (data("undo")) {
+    undoDecision(p, f.id, data("undo"));
+    return busy("Reprocessing…", async () => reprocess());
+  }
+  if (t.id === "acceptAll") return acceptAndShow(f.findings.filter((y) => y.status === "pending" && !isIdea(y)));
+  if (data("select")) {
+    state.sel = { kind: "object", id: data("select") };
+    state.overlay = "roles";
+    document.querySelectorAll("#overlayMode button").forEach((x) => x.classList.toggle("on", x.dataset.mode === "roles"));
+    renderCanvas();
+    return renderTab();
+  }
+  const focus = t.closest("[data-focus]");
+  if (focus && !t.closest("button") && focus.dataset.focus) {
+    const ids = focus.dataset.focus.split(",");
+    const gs = ids.filter((id) => f.graphs.some((g) => g.id === id));
+    state.sel = gs.length === ids.length ? { kind: "graph", id: gs[0] } : { kind: "objects", ids: ids.flatMap((id) => (f.panels.find((pp) => pp.id === id)?.members || f.graphs.find((g) => g.id === id)?.members.axes || [id])) };
+    if (gs.length === ids.length) {
+      state.overlay = "structure";
+      document.querySelectorAll("#overlayMode button").forEach((x) => x.classList.toggle("on", x.dataset.mode === "structure"));
+    }
+    return renderCanvas();
+  }
+  // Inspector actions (recorded as manual decisions in the project).
+  const manual = (op, label) => {
+    acceptOps(p, [{ ...op, figure: f.id }], "manual", label);
+    return busy("Applying…", async () => reprocess());
+  };
+  if (t.id === "tSetText") return manual({ op: "set_text", id: state.sel.id, text: $("#tText").value.replace(/\\n/g, "\n") });
+  if (t.id === "tStyle") return manual({ op: "set_style", id: state.sel.id, size: parseFloat($("#tSize").value), bold: $("#tBold").checked, italic: $("#tItalic").checked });
+  if (t.id === "gRename") return manual({ op: "rename_group", id: state.sel.id, name: $("#gName").value });
+  if (data("gsize")) return manual({ op: "assign_graph_size", graph: state.sel.id, size: data("gsize") });
+  // Manuscript color mapping.
+  if (data("cmapclear")) return previewColor(data("cmapclear"), null);
+  if (data("cmapset")) return previewColor(data("cmapset"), t.dataset.color);
+  // Template file actions.
+  if (t.id === "saveTemplate") return download(`${safeName(p.template.name)}.template.json`, JSON.stringify(p.template, null, 2), "application/json");
+  if (t.id === "resetTemplate") {
+    p.template = defaultTemplate();
+    return busy("Reprocessing…", async () => reprocess());
+  }
+  if (t.id === "addWidth") {
+    p.template.widths.push({ name: "Custom", mm: 140 });
+    templateChanged();
+    return renderTab();
+  }
+  if (data("delwidth")) {
+    p.template.widths.splice(+data("delwidth"), 1);
+    templateChanged();
+    return renderTab();
+  }
+  if (t.id === "addSize") {
+    p.template.graphSizes.push({ name: "XL", w: 70, h: 45 });
+    templateChanged();
+    return renderTab();
+  }
+  if (data("delsize")) {
+    p.template.graphSizes.splice(+data("delsize"), 1);
+    templateChanged();
+    return renderTab();
+  }
+  // AI.
+  if (t.id === "aiExport") return busy("Building package…", async () => download(`${safeName(p.name)}-ai-package.zip`, await packageZip(p, state.fonts), "application/zip"));
+  if (t.id === "aiCopyHeader") {
+    await navigator.clipboard?.writeText(instructionHeader(p.template));
+    return toast("Instructions copied.");
+  }
+  if (t.id === "aiValidate") return validateAI($("#aiInput").value);
+  if (t.id === "aiDiscard") {
+    state.ai = null;
+    return renderTab();
+  }
+  if (t.id === "aiApply") {
+    const ops = state.ai.results.filter((r, i) => r.ok && state.ai.checked.has(i)).map((r) => r.op);
+    const n = acceptOps(p, ops, "ai");
+    state.ai = null;
+    await busy("Applying…", async () => reprocess());
+    return toast(`Applied ${n} AI change${n === 1 ? "" : "s"}. Undo them in the Checklist under Accepted.`);
+  }
+  // Export.
+  if (data("exp")) return exportCurrent(data("exp"));
+  if (t.id === "exportAll2") return exportAll();
+  if (t.id === "reportHtml") {
+    const w = inViewer ? null : window.open();
+    if (w) {
+      w.document.write(reportHTML(p));
+      w.document.close();
+    } else download(`${safeName(p.name)}-report.html`, reportHTML(p), "text/html");
+    return;
+  }
+  if (t.id === "reportMd") return download(`${safeName(p.name)}-report.md`, reportMarkdown(p), "text/markdown");
+  if (t.id === "dlRc") return download("figureforge_rcparams.py", mplRcParams(p.template), "text/x-python");
+  if (t.id === "dlPlotly") return download("figureforge_plotly.js", plotlyPreset(p.template), "text/javascript");
+  if (t.id === "dlValues") return download("figureforge_template_values.json", JSON.stringify(sharedValues(p.template), null, 2), "application/json");
+}
+
+async function onTabChange(e) {
+  const t = e.target;
+  const p = state.project;
+  const f = fig();
+  if (t.id === "tRole") {
+    acceptOps(p, [{ op: "set_role", figure: f.id, id: state.sel.id, role: t.value }], "manual");
+    return busy("Applying…", async () => reprocess());
+  }
+  if (t.dataset.cmap) return previewColor(t.dataset.cmap, t.value);
+  if (t.id === "loadTemplate") {
+    try {
+      p.template = normalizeTemplate(JSON.parse(await t.files[0].text()));
+      await busy("Reprocessing…", async () => reprocess());
+      toast(`Template “${p.template.name}” loaded.`);
+    } catch (err) {
+      toast("Could not load template: " + err.message, 5000);
+    }
+  }
+  if (t.id === "aiFile") return validateAI(await t.files[0].text());
+  if (t.dataset.aiop !== undefined) {
+    const i = +t.dataset.aiop;
+    if (t.checked) state.ai.checked.add(i);
+    else state.ai.checked.delete(i);
+  }
+  if (t.id === "svgFontNaming") {
+    state.svgFontNaming = t.value;
+    store.set("ff2.svgFontNaming", t.value);
+  }
+}
+
+function validateAI(text) {
+  try {
+    const res = checkChangeList(text, state.project);
+    state.ai = { text, results: res.results, checked: new Set(res.results.map((r, i) => (r.ok ? i : -1)).filter((i) => i >= 0)) };
+    if (!res.results.length) toast("The change list is empty.");
+  } catch (err) {
+    state.ai = { text, results: [{ op: null, ok: false, errors: [err.message] }], checked: new Set() };
+  }
+  renderTab();
+}
+
+function exportFigureFiles(f, zip, folder = "") {
+  const svg = figureToSVG(f, { fontNaming: state.svgFontNaming });
+  const { bytes, fallbacks } = figureToPDF(f, { fonts: state.fonts });
+  zip.file(`${folder}${safeName(f.name)}.svg`, svg);
+  zip.file(`${folder}${safeName(f.name)}.pdf`, bytes);
+  return fallbacks;
+}
+
+async function exportCurrent(kind) {
+  const f = fig();
+  if (!f) return;
+  await busy("Exporting…", async () => {
+    if (kind === "svg") download(`${safeName(f.name)}.svg`, figureToSVG(f, { fontNaming: state.svgFontNaming }), "image/svg+xml");
+    if (kind === "pdf") {
+      const { bytes, fallbacks } = figureToPDF(f, { fonts: state.fonts });
+      download(`${safeName(f.name)}.pdf`, bytes, "application/pdf");
+      if (fallbacks.length) toast(`PDF uses a Helvetica-compatible font for ${fallbacks.join(", ")}. Load the font files for the real family.`, 6000);
+    }
+    if (kind === "panels") {
+      const zip = new JSZip();
+      for (const p of f.panels) {
+        zip.file(`${safeName(f.name)}_${p.letter}.svg`, figureToSVG(f, { panelId: p.id, fontNaming: state.svgFontNaming }));
+        zip.file(`${safeName(f.name)}_${p.letter}.pdf`, figureToPDF(f, { panelId: p.id, fonts: state.fonts }).bytes);
+      }
+      download(`${safeName(f.name)}_panels.zip`, await zip.generateAsync({ type: "blob" }));
+    }
+  });
+}
+
+async function exportAll() {
+  const p = state.project;
+  if (!p.figures.length) return toast("Nothing to export yet.");
+  await busy("Exporting all figures…", async () => {
+    const zip = new JSZip();
+    const fallbacks = new Set();
+    for (const f of p.figures) exportFigureFiles(f, zip).forEach((x) => fallbacks.add(x));
+    zip.file("report.html", reportHTML(p));
+    zip.file("report.md", reportMarkdown(p));
+    zip.file(`${safeName(p.name)}.figureforge.json`, JSON.stringify(serializeProject(p), null, 2));
+    download(`${safeName(p.name)}-figures.zip`, await zip.generateAsync({ type: "blob" }));
+    if (fallbacks.size) toast(`PDFs use a Helvetica-compatible font for ${[...fallbacks].join(", ")}. Load font files for the real family.`, 6000);
+  });
+}
+
+// ---------- fonts persisted in IndexedDB (convenience only) ----------
+function idb() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open("figureforge2", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("fonts");
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function saveFont(name, data) {
+  try {
+    const db = await idb();
+    db.transaction("fonts", "readwrite").objectStore("fonts").put(data, name);
+  } catch { /* fonts just won't be remembered */ }
+}
+async function restoreFonts() {
+  try {
+    const db = await idb();
+    const st = db.transaction("fonts").objectStore("fonts");
+    const keys = await new Promise((r) => (st.getAllKeys().onsuccess = (e) => r(e.target.result)));
+    for (const k of keys) {
+      const data = await new Promise((r) => (db.transaction("fonts").objectStore("fonts").get(k).onsuccess = (e) => r(e.target.result)));
+      if (data) {
+        state.fonts.addFile(k, data);
+        state.fontNames.push(k.replace(/\.(ttf|otf)$/i, ""));
+      }
+    }
+  } catch { /* no stored fonts */ }
+  updateFontStatus();
+}
+function updateFontStatus() {
+  $("#fontStatus").textContent = state.fontNames.length ? `Embedding: ${state.fontNames.join(", ")}` : "Using built-in Helvetica-compatible fonts.";
+}
+
+bindGlobal();
+restoreFonts();
+render();

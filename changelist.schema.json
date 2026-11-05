@@ -1,0 +1,186 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "figureforge2/changelist.schema.json",
+  "title": "FigureForge 2 change list",
+  "description": "A JSON array of operations. Every operation names the figure it applies to (figure id from the package) and refers to objects by their stable IDs. Lengths are in mm, font sizes in pt, colors as #rrggbb.",
+  "type": "array",
+  "items": {
+    "oneOf": [
+      {
+        "title": "set_role",
+        "description": "Set the text role of a text object.",
+        "type": "object",
+        "properties": {
+          "op": { "const": "set_role" },
+          "figure": { "type": "string" },
+          "id": { "type": "string", "x-ref": "text" },
+          "role": { "enum": ["panel_letter", "axis_title", "tick_label", "legend", "annotation", "graph_title", "schematic"] },
+          "reason": { "type": "string" }
+        },
+        "required": ["op", "figure", "id", "role"],
+        "additionalProperties": false
+      },
+      {
+        "title": "set_text",
+        "description": "Replace the content of a text object (all runs become one run with the first run's style).",
+        "type": "object",
+        "properties": {
+          "op": { "const": "set_text" },
+          "figure": { "type": "string" },
+          "id": { "type": "string", "x-ref": "text" },
+          "text": { "type": "string", "minLength": 1, "maxLength": 500 },
+          "reason": { "type": "string" }
+        },
+        "required": ["op", "figure", "id", "text"],
+        "additionalProperties": false
+      },
+      {
+        "title": "set_style",
+        "description": "Change font family, size (pt), weight, slant or color of a text object.",
+        "type": "object",
+        "properties": {
+          "op": { "const": "set_style" },
+          "figure": { "type": "string" },
+          "id": { "type": "string", "x-ref": "text" },
+          "family": { "type": "string" },
+          "size": { "type": "number", "minimum": 2, "maximum": 72 },
+          "bold": { "type": "boolean" },
+          "italic": { "type": "boolean" },
+          "color": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+          "reason": { "type": "string" }
+        },
+        "required": ["op", "figure", "id"],
+        "additionalProperties": false
+      },
+      {
+        "title": "set_italic",
+        "description": "Make one substring of a text object italic (gene symbols) or roman (protein names).",
+        "type": "object",
+        "properties": {
+          "op": { "const": "set_italic" },
+          "figure": { "type": "string" },
+          "id": { "type": "string", "x-ref": "text" },
+          "substring": { "type": "string", "minLength": 1 },
+          "italic": { "type": "boolean" },
+          "reason": { "type": "string" }
+        },
+        "required": ["op", "figure", "id", "substring", "italic"],
+        "additionalProperties": false
+      },
+      {
+        "title": "set_label_color",
+        "description": "Use one color for a group label (e.g. WT) in the given figure, or in all figures when figure is \"*\". Recolors the label's swatch, bars and matching data series.",
+        "type": "object",
+        "properties": {
+          "op": { "const": "set_label_color" },
+          "figure": { "type": "string" },
+          "label": { "type": "string", "minLength": 1 },
+          "color": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+          "reason": { "type": "string" }
+        },
+        "required": ["op", "figure", "label", "color"],
+        "additionalProperties": false
+      },
+      {
+        "title": "assign_graph_size",
+        "description": "Resize a graph's axis box to a template size standard (e.g. S, M, L). Text and strokes keep their template style.",
+        "type": "object",
+        "properties": {
+          "op": { "const": "assign_graph_size" },
+          "figure": { "type": "string" },
+          "graph": { "type": "string", "x-ref": "graph" },
+          "size": { "type": "string" },
+          "reason": { "type": "string" }
+        },
+        "required": ["op", "figure", "graph", "size"],
+        "additionalProperties": false
+      },
+      {
+        "title": "rename_group",
+        "description": "Name a graph or panel group as it should appear in Illustrator's layers.",
+        "type": "object",
+        "properties": {
+          "op": { "const": "rename_group" },
+          "figure": { "type": "string" },
+          "id": { "type": "string", "x-ref": "group" },
+          "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "reason": { "type": "string" }
+        },
+        "required": ["op", "figure", "id", "name"],
+        "additionalProperties": false
+      },
+      {
+        "title": "set_stroke_width",
+        "description": "Set the stroke width (pt) of a path.",
+        "type": "object",
+        "properties": {
+          "op": { "const": "set_stroke_width" },
+          "figure": { "type": "string" },
+          "id": { "type": "string", "x-ref": "path" },
+          "width": { "type": "number", "minimum": 0.05, "maximum": 10 },
+          "reason": { "type": "string" }
+        },
+        "required": ["op", "figure", "id", "width"],
+        "additionalProperties": false
+      },
+      {
+        "title": "set_color",
+        "description": "Set the fill or stroke color of a path.",
+        "type": "object",
+        "properties": {
+          "op": { "const": "set_color" },
+          "figure": { "type": "string" },
+          "id": { "type": "string", "x-ref": "path" },
+          "target": { "enum": ["fill", "stroke"] },
+          "color": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+          "reason": { "type": "string" }
+        },
+        "required": ["op", "figure", "id", "target", "color"],
+        "additionalProperties": false
+      },
+      {
+        "title": "move",
+        "description": "Move an object, a graph (with all its parts) or a panel by dx/dy in mm (y down).",
+        "type": "object",
+        "properties": {
+          "op": { "const": "move" },
+          "figure": { "type": "string" },
+          "target": { "type": "string", "x-ref": "any" },
+          "dx": { "type": "number", "minimum": -500, "maximum": 500 },
+          "dy": { "type": "number", "minimum": -500, "maximum": 500 },
+          "reason": { "type": "string" }
+        },
+        "required": ["op", "figure", "target", "dx", "dy"],
+        "additionalProperties": false
+      },
+      {
+        "title": "set_figure_width",
+        "description": "Scale the whole figure so its content is this wide (mm). Text and strokes are then reset to template styles.",
+        "type": "object",
+        "properties": {
+          "op": { "const": "set_figure_width" },
+          "figure": { "type": "string" },
+          "width": { "type": "number", "minimum": 20, "maximum": 400 },
+          "reason": { "type": "string" }
+        },
+        "required": ["op", "figure", "width"],
+        "additionalProperties": false
+      },
+      {
+        "title": "set_ticks",
+        "description": "Set tick length (mm) and direction for one graph.",
+        "type": "object",
+        "properties": {
+          "op": { "const": "set_ticks" },
+          "figure": { "type": "string" },
+          "graph": { "type": "string", "x-ref": "graph" },
+          "length": { "type": "number", "minimum": 0.2, "maximum": 6 },
+          "direction": { "enum": ["out", "in"] },
+          "reason": { "type": "string" }
+        },
+        "required": ["op", "figure", "graph", "length", "direction"],
+        "additionalProperties": false
+      }
+    ]
+  }
+}

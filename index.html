@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FigureForge 2</title>
+  <meta name="description" content="Turn PowerPoint figures into clean, journal-ready, Illustrator-friendly SVG and PDF. Runs entirely in your browser.">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/styles.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "mupdf": "./vendor/mupdf/mupdf.js",
+      "jszip": "https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm"
+    }
+  }
+  </script>
+  <script type="module">
+    import("./js/main.js").catch((e) => {
+      const d = document.createElement("div");
+      d.className = "load-error";
+      d.textContent = "FigureForge could not start: " + (e && e.message ? e.message : e);
+      document.body.prepend(d);
+    });
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="assets/favicon.svg" alt="" class="logo">
+      <span class="name">FigureForge <b>2</b></span>
+      <input id="projectName" class="project-name" value="Manuscript" aria-label="Project name" spellcheck="false">
+    </div>
+    <div class="actions">
+      <label class="btn ghost" title="Open a saved project file (.json)">Open project<input type="file" id="openProject" accept=".json,application/json" hidden></label>
+      <button class="btn ghost" id="resetApp" title="Remove all figures and decisions and restore the default template">Reset</button>
+      <button class="btn ghost" id="saveProject" title="Save template, color mapping and decisions as JSON">Save project</button>
+      <button class="btn primary" id="exportAll" title="All figures as SVG + PDF, plus the report, in one ZIP">Export all</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <label class="dropzone" id="dropzone">
+        <input type="file" id="fileInput" multiple accept=".pdf,.svg,.pptx,application/pdf,image/svg+xml" hidden>
+        <strong>Drop figures here</strong>
+        <span>PDF saved from PowerPoint (one slide per figure), SVG, plus the matching PPTX for layer names</span>
+      </label>
+      <div class="side-head">
+        <h2>Figures</h2>
+        <span id="figCount" class="muted"></span>
+      </div>
+      <ul id="figureList" class="figure-list"></ul>
+      <div id="missingSources" class="missing"></div>
+      <div class="fontbox">
+        <h3>PDF fonts</h3>
+        <p class="muted small" id="fontStatus">Using built-in Helvetica-compatible fonts.</p>
+        <label class="btn small ghost">Load font files<input type="file" id="fontInput" multiple accept=".ttf,.otf" hidden></label>
+        <p class="muted tiny">For the real family in Illustrator, load e.g. Arial.ttf, Arial Bold.ttf, Arial Italic.ttf (macOS: /System/Library/Fonts/Supplemental). Fonts stay on this computer.</p>
+      </div>
+      <p class="privacy tiny">All processing happens in this browser. Figures are never uploaded.</p>
+    </aside>
+
+    <main class="stage">
+      <div class="stage-bar">
+        <div class="seg" id="overlayMode" role="group" aria-label="Overlay">
+          <button data-mode="roles" class="on">Text roles</button>
+          <button data-mode="structure">Graphs &amp; panels</button>
+          <button data-mode="none">Clean</button>
+        </div>
+        <div class="seg" id="viewMode" role="group" aria-label="View">
+          <button data-view="after" class="on">After</button>
+          <button data-view="before">Before</button>
+        </div>
+        <div class="zoom">
+          <button class="btn small ghost" data-zoom="-">−</button>
+          <span id="zoomLabel">Fit</span>
+          <button class="btn small ghost" data-zoom="+">+</button>
+          <button class="btn small ghost" data-zoom="fit">Fit</button>
+        </div>
+        <span id="figInfo" class="muted small"></span>
+      </div>
+      <div class="preview-bar" id="previewBar" hidden></div>
+      <div class="canvas-wrap" id="canvasWrap">
+        <div class="empty" id="emptyState">
+          <h1>Clean, uniform figures for the whole manuscript</h1>
+          <ol>
+            <li>Build figures in PowerPoint (ideally on the <a href="presets/FigureForge_template_175mm.pptx" download>175 mm template</a>), one slide per figure.</li>
+            <li>File → Save As → PDF. Drop the PDF here, and the PPTX too if you want named layers.</li>
+            <li>Review the checklist, accept or reject suggestions, then export SVG/PDF for Illustrator and submission.</li>
+          </ol>
+          <p class="muted">Every check and fix is deterministic code. Optional AI help works through an export/import round-trip (AI tab).</p>
+        </div>
+        <div class="canvas" id="canvas" hidden>
+          <div class="paper" id="paper"></div>
+        </div>
+      </div>
+      <div class="legend" id="roleLegend"></div>
+    </main>
+
+    <section class="panel">
+      <nav class="tabs" id="tabs">
+        <button data-tab="checklist" class="on">Checklist</button>
+        <button data-tab="inspector">Inspector</button>
+        <button data-tab="manuscript">Manuscript</button>
+        <button data-tab="template">Template</button>
+        <button data-tab="ai">AI</button>
+        <button data-tab="export">Export</button>
+      </nav>
+      <div class="tab-body" id="tabBody"></div>
+    </section>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="busy" class="busy" hidden><div class="spinner"></div><span id="busyText">Working…</span></div>
+</body>
+</html>

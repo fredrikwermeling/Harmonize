@@ -1,0 +1,347 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "fs";
+import { importDocument, nodeText } from "../js/figure.js";
+import { analyzeFigure } from "../js/detect.js";
+import { newProject, addFigures, processProject, acceptFinding, rejectFinding, serializeProject, loadProjectFile, acceptOps, attachPptx } from "../js/process.js";
+import { figureToSVG } from "../js/export-svg.js";
+import { figureToPDF } from "../js/export-pdf.js";
+import { validateChangeList, instructionHeader, OPS } from "../js/changelist.js";
+import { buildPackage, parseModelAnswer } from "../js/ai.js";
+import { reportMarkdown, reportHTML } from "../js/report.js";
+import { readPptx } from "../js/pptx.js";
+import { pt2mm, boxW, boxH } from "../js/geom.js";
+import { defaultTemplate } from "../js/template.js";
+import { mergeText } from "../js/text-merge.js";
+
+const fx = (n) => fs.readFileSync(new URL(`./fixtures/${n}`, import.meta.url));
+const load = (n) => importDocument(fx(n), n);
+// Most tests exercise the fixes themselves, so they run with the style fixes at "auto" level.
+const STYLE_FIXES = ["typography.single_font", "typography.role_size", "typography.min_size", "typography.panel_letter_style", "lines.stroke_width", "lines.ticks", "layout.width"];
+function autoTemplate() {
+  const t = defaultTemplate();
+  for (const id of STYLE_FIXES) t.levels[id] = "auto";
+  t.tick.lengthMM = 2; // far from the fixtures' ~1.2 mm, so the tick rewrite is exercised
+  t.styleSource = "template"; // enforce the template's role sizes and line widths
+  return t;
+}
+function project(...names) {
+  const p = newProject(autoTemplate());
+  for (const n of names) addFigures(p, load(n));
+  return processProject(p);
+}
+const texts = (f) => f.objects.filter((o) => o.type === "text");
+const byText = (f, s) => texts(f).find((t) => nodeText(t) === s);
+
+test("import rebuilds text lines with font, size and rotation", () => {
+  const [f] = load("fig1_slide169.pdf");
+  const yTitle = byText(f, "Tumor volume (mm³)");
+  assert.ok(yTitle, "superscript kept in the same line");
+  assert.equal(yTitle.angle, -90);
+  assert.equal(yTitle.lines[0].runs[0].family, "Arial");
+  assert.ok(Math.abs(yTitle.lines[0].runs[0].size - 10) < 0.01);
+  assert.ok(f.log.some((l) => /redundant clip/.test(l.text)));
+});
+
+test("graphs, panels, roles and legends are detected", () => {
+  const [f] = load("fig1_slide169.pdf");
+  analyzeFigure(f);
+  assert.equal(f.graphs.length, 3);
+  assert.deepEqual(f.panels.map((p) => p.letter), ["A", "B", "C", "D"]);
+  assert.equal(byText(f, "Time (h)").role, "axis_title");
+  assert.equal(byText(f, "25").role, "tick_label");
+  assert.equal(byText(f, "**").role, "annotation");
+  assert.equal(byText(f, "n = 6").role, "annotation");
+  assert.equal(byText(f, "c").role, "panel_letter");
+  assert.equal(byText(f, "D").role, "panel_letter");
+  const legend = texts(f).filter((t) => t.role === "legend").map(nodeText).sort();
+  assert.deepEqual(legend, ["KO", "WT"]);
+  assert.equal(f.images.length, 1);
+});
+
+test("auto fixes: width, role sizes, panel letters, strokes, ticks", () => {
+  const p = project("fig1_slide169.pdf");
+  const f = p.figures[0];
+  assert.ok(Math.abs(pt2mm(f.page.w) - 175) < 0.01);
+  for (const t of texts(f)) {
+    const want = p.template.roles[t.role]?.size;
+    if (want && !t.needsReview) assert.ok(Math.abs(t.lines[0].runs[0].size - want) < 0.01, `${nodeText(t)} ${t.role}`);
+  }
+  const letters = texts(f).filter((t) => t.role === "panel_letter");
+  assert.deepEqual(letters.map(nodeText).sort(), ["A", "B", "C", "D"]);
+  assert.ok(letters.every((t) => t.lines[0].runs[0].bold));
+  for (const g of f.graphs) assert.ok(Math.abs(pt2mm(g.ticks.length) - 2) < 0.05, "tick length 2 mm");
+  assert.ok(!f.findings.some((x) => x.check === "lines.ticks"));
+  const axisWidths = f.graphs.flatMap((g) => g.members.axes).map((id) => f.objects.find((o) => o.id === id).stroke?.width);
+  assert.ok(axisWidths.every((w) => Math.abs(w - 0.5) < 0.001));
+});
+
+test("flags and suggestions: red/green, resolution, gene italics, outlines, effects", () => {
+  const p = project("fig1_slide169.pdf", "fig3_schematic.pdf");
+  const [f1, f3] = p.figures;
+  const checks = (f) => new Set(f.findings.map((x) => x.check));
+  assert.ok(checks(f1).has("colors.red_green"));
+  assert.ok(checks(f1).has("images.resolution"));
+  assert.ok(checks(f1).has("scitext.gene_italic"));
+  assert.ok(checks(f1).has("graphs.size_standard"));
+  assert.ok(checks(f3).has("typography.outlines"));
+  assert.ok(checks(f3).has("effects.print"));
+  const size = f1.findings.find((x) => x.check === "graphs.size_standard");
+  assert.match(size.message, /axis box [\d.]+ × [\d.]+ mm, nearest standard is [SML]/);
+});
+
+test("scale bar detection on microscopy images", () => {
+  const p = project("fig4_microscopy.pdf");
+  const f = p.figures[0];
+  const bars = f.findings.filter((x) => x.check === "images.scale_bar");
+  assert.equal(bars.length, 1, "only the image without a bar is flagged");
+  assert.equal(bars[0].panel, "B");
+  assert.ok(f.images.every((i) => i.kind === "microscopy"));
+});
+
+test("cross-figure: colors, terminology, units, panel sequence", () => {
+  const p = project("fig1_slide169.pdf", "fig2_journal.pdf");
+  const f2 = p.figures[1];
+  const msgs = f2.findings.map((x) => x.message).join("\n");
+  assert.match(msgs, /"WT" is grey/);
+  assert.match(msgs, /"Control" — the manuscript mostly uses "Ctrl"/);
+  assert.match(msgs, /"-\/-" — the manuscript mostly uses "KO"/);
+  assert.match(msgs, /Time \(h\)/);
+  assert.match(msgs, /panel letter C missing/);
+});
+
+test("accepting a graph size resizes the axis box and keeps text styles", () => {
+  const p = project("fig2_journal.pdf");
+  const f = p.figures[0];
+  const sug = f.findings.find((x) => x.check === "graphs.size_standard" && x.message.includes("nearest standard is M"));
+  const gid = sug.ops[0].graph;
+  const tickBefore = f.graphs.find((x) => x.id === gid).ticks.length;
+  acceptFinding(p, sug);
+  processProject(p);
+  const f2 = p.figures[0];
+  const g = f2.graphs.find((x) => x.id === gid);
+  assert.ok(g, "graph keeps its id after resizing");
+  assert.ok(Math.abs(pt2mm(boxW(g.axisBox)) - 35) < 0.2 && Math.abs(pt2mm(boxH(g.axisBox)) - 28) < 0.2, `axis box ${pt2mm(boxW(g.axisBox))}x${pt2mm(boxH(g.axisBox))}`);
+  for (const id of g.members.tickLabels) assert.equal(f2.objects.find((o) => o.id === id).lines[0].runs[0].size, 6);
+  assert.ok(Math.abs(g.ticks.length - tickBefore) < 0.1, "tick length unchanged by resize");
+  assert.ok(!f2.findings.some((x) => x.key === sug.key));
+  assert.ok(f2.log.some((l) => l.kind === "accepted"));
+});
+
+test("rejected suggestions stay rejected; project file round-trips deterministically", () => {
+  const p = project("fig2_journal.pdf");
+  const f = p.figures[0];
+  const s = f.findings.find((x) => x.check === "scitext.notation");
+  rejectFinding(p, s);
+  const t = f.findings.find((x) => x.check === "scitext.gene_italic");
+  acceptFinding(p, t);
+  processProject(p);
+  assert.equal(p.figures[0].findings.find((x) => x.key === s.key).status, "rejected");
+  const svg1 = figureToSVG(p.figures[0]);
+  const json = JSON.parse(JSON.stringify(serializeProject(p)));
+  const p2 = loadProjectFile(json);
+  addFigures(p2, load("fig2_journal.pdf"));
+  processProject(p2);
+  assert.equal(figureToSVG(p2.figures[0]), svg1);
+});
+
+test("SVG export: named groups, mm size, text as text, few clips", () => {
+  const p = project("fig1_slide169.pdf");
+  const f = p.figures[0];
+  const svg = figureToSVG(f);
+  assert.match(svg, /width="175mm"/);
+  assert.match(svg, /data-name="Panel A"/);
+  assert.match(svg, /data-name="Panel A \/ Graph 1"/);
+  assert.match(svg, /data-name="Axis labels"/);
+  assert.match(svg, /id="Panel_A_x2F_Graph_1"/);
+  assert.equal((svg.match(/<text /g) || []).length, texts(f).length);
+  assert.ok((svg.match(/<clipPath/g) || []).length <= 6);
+  assert.ok(!/NaN|undefined/.test(svg));
+  const panel = figureToSVG(f, { panelId: "panel_B" });
+  assert.match(panel, /data-name="Panel B"/);
+  assert.ok(!/data-name="Panel A"/.test(panel));
+});
+
+test("PDF export embeds fonts, keeps text editable and positions exact", () => {
+  const p = project("fig1_slide169.pdf");
+  const f = p.figures[0];
+  const { bytes } = figureToPDF(f);
+  const [back] = importDocument(bytes, "back.pdf");
+  assert.equal(texts(back).length, texts(f).length);
+  for (const t of texts(f)) {
+    const m = texts(back).find((x) => nodeText(x) === nodeText(t) && Math.abs(x.bbox[0] - t.bbox[0]) < 0.5 && Math.abs(x.bbox[1] - t.bbox[1]) < 0.5);
+    assert.ok(m, `text ${nodeText(t)} at same position`);
+  }
+  assert.ok(Math.abs(back.page.w - f.page.w) < 0.01);
+});
+
+test("SVG input matches PDF input", () => {
+  const a = load("fig2_journal.pdf")[0], b = load("fig2_journal.svg")[0];
+  analyzeFigure(a);
+  analyzeFigure(b);
+  assert.equal(b.graphs.length, a.graphs.length);
+  assert.deepEqual(texts(b).map(nodeText).sort(), texts(a).map(nodeText).sort());
+  for (let i = 0; i < a.graphs.length; i++) a.graphs[i].axisBox.forEach((v, k) => assert.ok(Math.abs(v - b.graphs[i].axisBox[k]) < 0.6));
+});
+
+test("change list validation and AI package", () => {
+  const p = project("fig2_journal.pdf");
+  const f = p.figures[0];
+  const t = byText(f, "Viability (%)");
+  const ok = validateChangeList([
+    { op: "set_role", figure: f.id, id: t.id, role: "axis_title" },
+    { op: "set_text", figure: f.id, id: t.id, text: "Viability (% of control)" },
+    { op: "set_label_color", figure: "*", label: "WT", color: "#000000" },
+    { op: "assign_graph_size", figure: f.id, graph: f.graphs[0].id, size: "M" },
+    { op: "rename_group", figure: f.id, id: f.graphs[0].id, name: "Viability curve" },
+  ], p);
+  assert.ok(ok.ok, ok.errors.join("; "));
+  const bad = validateChangeList([
+    { op: "set_role", figure: f.id, id: "nope", role: "axis_title" },
+    { op: "set_role", figure: f.id, id: t.id, role: "bogus" },
+    { op: "explode", figure: f.id },
+    { op: "assign_graph_size", figure: f.id, graph: f.graphs[0].id, size: "XL" },
+    { op: "set_text", figure: f.id, id: t.id, text: "x", extra: 1 },
+  ], p);
+  assert.equal(bad.results.filter((r) => !r.ok).length, 5);
+  const header = instructionHeader(p.template);
+  for (const op of OPS) assert.ok(header.includes(op), op);
+  const pkg = buildPackage(p);
+  assert.equal(pkg.figures[0].texts.length, texts(f).length);
+  assert.deepEqual(parseModelAnswer('Here you go:\n```json\n[{"op":"set_role"}]\n```'), [{ op: "set_role" }]);
+  acceptOps(p, ok.results.map((r) => r.op), "ai");
+  processProject(p);
+  const f2 = p.figures[0];
+  assert.ok(byText(f2, "Viability (% of control)"));
+  assert.equal(f2.graphs.find((g) => g.id === f.graphs[0].id).name, "Viability curve");
+  assert.equal(p.colorMap.wt, "#000000");
+  assert.match(figureToSVG(f2), /data-name="Viability curve"/);
+});
+
+test("PPTX names become groups", async () => {
+  const p = newProject();
+  addFigures(p, load("fig3_schematic.pdf"));
+  const px = await readPptx(fx("fig3_schematic.pptx"));
+  assert.equal(px.slides.length, 1);
+  assert.ok(Math.abs(px.slideW - 85 * 72 / 25.4) < 0.5);
+  assert.equal(attachPptx(p, px, "fig3_schematic.pptx"), 1);
+  processProject(p);
+  const f = p.figures[0];
+  const grp = f.groups.find((g) => g.name === "Signaling cascade");
+  assert.ok(grp, "group from PPTX");
+  assert.ok(grp.members.length >= 6);
+  assert.match(figureToSVG(f), /data-name="Signaling cascade"/);
+});
+
+test("reports list auto, accepted, rejected and flagged items", () => {
+  const p = project("fig1_slide169.pdf", "fig2_journal.pdf");
+  const md = reportMarkdown(p);
+  assert.match(md, /### Changed automatically/);
+  assert.match(md, /### Still flagged/);
+  assert.match(md, /### Group colors/);
+  assert.match(reportHTML(p), /<h2>fig2_journal<\/h2>/);
+});
+
+test("template levels change behaviour (auto -> suggest, off)", () => {
+  const tpl = defaultTemplate();
+  tpl.levels["typography.role_size"] = "suggest";
+  tpl.levels["colors.red_green"] = "off";
+  const p = newProject(tpl);
+  addFigures(p, load("fig1_slide169.pdf"));
+  processProject(p);
+  const f = p.figures[0];
+  assert.ok(f.findings.some((x) => x.check === "typography.role_size" && x.status === "pending"));
+  assert.ok(!f.findings.some((x) => x.check === "colors.red_green"));
+});
+
+test("legend stays with its graph after a resize", () => {
+  const p = project("fig1_slide169.pdf");
+  const g = p.figures[0].graphs.find((x) => x.members.legend.length);
+  acceptFinding(p, p.figures[0].findings.find((x) => x.check === "graphs.size_standard" && x.ops.some((o) => o.graph === g.id)));
+  processProject(p);
+  const f = p.figures[0];
+  const g2 = f.graphs.find((x) => x.id === g.id);
+  const legendTexts = texts(f).filter((t) => t.role === "legend").map((t) => t.id);
+  assert.ok(legendTexts.length === 2 && legendTexts.every((id) => g2.members.legend.includes(id)));
+  assert.ok(f.graphs.filter((x) => x.id !== g.id).every((x) => !x.members.legend.length));
+});
+
+// Synthetic glyphs as the PDF importer produces them (Arial-like advances, y-down baseline).
+function glyphs(spec) {
+  let seq = 0;
+  return spec.flatMap(([text, x, y, size, extra = {}]) => {
+    let cx = x;
+    return [...text].map((ch) => {
+      const adv = (ch === " " ? 0.28 : 0.56) * size;
+      const g = { seq: seq++, ch, x: cx, y, adv, size, angle: 0, family: "Arial", bold: false, italic: false, color: "#000000", alpha: 1, ...extra };
+      cx += adv;
+      return g;
+    });
+  });
+}
+const runs = (n) => n.lines.map((l) => l.runs.map((r) => [r.text, r.shift]));
+
+test("text rebuild: mid-line superscripts and subscripts join their line", () => {
+  // "KRN+ T cell": the + is smaller and raised, in the middle of the line.
+  const gs = glyphs([["KRN", 10, 50, 10], ["+", 26.8, 47, 6.7], [" T cell", 30.6, 50, 10], ["SUV", 10, 80, 10], ["tot", 26.8, 82, 7], [")", 37, 80, 10]]);
+  // An unrelated label elsewhere at almost the same height must not capture the superscript.
+  gs.push(...glyphs([["Other", 300, 47.5, 10]]).map((g) => ({ ...g, seq: g.seq + 100 })));
+  const texts = mergeText(gs).map((n) => [nodeText(n), runs(n)]);
+  const krn = texts.find(([t]) => t.startsWith("KRN"));
+  assert.equal(krn[0], "KRN+ T cell");
+  assert.deepEqual(krn[1][0].find(([t]) => t === "+"), ["+", "super"]);
+  const suv = texts.find(([t]) => t.startsWith("SUV"));
+  assert.equal(suv[0], "SUVtot)");
+  assert.deepEqual(suv[1][0].find(([t]) => t === "tot"), ["tot", "sub"]);
+});
+
+test("text rebuild: tick labels placed in one run are split per number", () => {
+  // Prism-style x tick labels "8 10 12" with gaps but no space glyphs.
+  const gs = glyphs([["8", 0, 100, 8.7], ["10", 9.9, 100, 8.7], ["12", 22.2, 100, 8.7], ["Time (days)", 0, 120, 8.7]]);
+  const texts = mergeText(gs).map(nodeText).sort();
+  assert.deepEqual(texts, ["10", "12", "8", "Time (days)"]);
+});
+
+test("text rebuild: symbol-font legend markers become separate swatches", () => {
+  const gs = glyphs([["", 0, 50, 7, { family: "Wingdings", color: "#fb0207" }], [" Control", 5.4, 50, 7, { color: "#fb0207" }]]);
+  const nodes = mergeText(gs);
+  const marker = nodes.find((n) => n.marker);
+  const label = nodes.find((n) => !n.marker);
+  assert.ok(marker, "marker split off");
+  assert.equal(nodeText(label), "Control");
+});
+
+test("default template changes nothing visible until suggestions are accepted", () => {
+  const p = newProject();
+  addFigures(p, load("fig1_slide169.pdf"));
+  processProject(p);
+  const f = p.figures[0];
+  assert.ok(!f.log.some((l) => l.kind === "auto" && l.check), "no style fix applied on import");
+  const pending = f.findings.filter((x) => x.status === "pending").map((x) => x.check);
+  for (const id of ["layout.width", "typography.role_size"]) assert.ok(pending.includes(id), id);
+  assert.ok(!pending.includes("lines.ticks"), "short, consistent ticks are left alone");
+  assert.ok(Math.abs(pt2mm(f.page.w) - 175) > 1, "width untouched");
+  for (const x of f.findings.filter((y) => y.status === "pending")) acceptFinding(p, x);
+  processProject(p);
+  assert.ok(Math.abs(pt2mm(p.figures[0].page.w) - 175) < 0.01, "width applied after accept");
+});
+
+test("templates saved before version 2 get suggestions instead of silent fixes", () => {
+  const old = { ...defaultTemplate(), version: 1, levels: { ...defaultTemplate().levels, "typography.role_size": "auto", "layout.width": "auto" } };
+  const p = newProject(old);
+  assert.equal(p.template.levels["typography.role_size"], "suggest");
+  assert.equal(p.template.levels["layout.width"], "suggest");
+});
+
+test("default style source: sizes follow the figures, only outliers are suggested", () => {
+  const p = newProject();
+  addFigures(p, load("fig1_slide169.pdf"));
+  processProject(p);
+  const f = p.figures[0];
+  const ref = p.context.styles;
+  // No suggestion to shrink everything to the template's 6–7 pt.
+  const sizes = f.findings.find((x) => x.check === "typography.role_size");
+  if (sizes) for (const op of sizes.ops) assert.ok(Object.values(ref.roleSizes).some((v) => Math.abs(Math.max(v, p.template.minTextSize) - op.size) < 0.01), "targets come from the figures");
+  const lines = f.findings.filter((x) => x.check === "lines.stroke_width");
+  for (const x of lines) assert.ok(!/template/.test(x.message));
+});

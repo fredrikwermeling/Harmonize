@@ -1,0 +1,6 @@
+node_modules/
+.DS_Store
+*.log
+
+# Not part of the app
+FigureForge 2 Build Spec.pdf

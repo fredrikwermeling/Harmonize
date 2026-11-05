@@ -1,0 +1,16 @@
+{
+  "name": "figureforge2",
+  "version": "1.0.0",
+  "description": "FigureForge 2: turn PowerPoint figures into clean, journal-ready SVG and PDF",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "serve": "python3 scripts/serve.py 8080",
+    "fixtures": "python3 scripts/make_fixtures.py"
+  },
+  "type": "module",
+  "devDependencies": {
+    "jszip": "3.10.1",
+    "mupdf": "1.28.1"
+  },
+  "private": true
+}
