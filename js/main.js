@@ -619,7 +619,7 @@ function tabExport(f) {
     <h3>Report</h3><div class="row"><button class="btn" id="reportHtml" ${p.figures.length ? "" : "disabled"}>Open HTML report</button><button class="btn" id="reportMd" ${p.figures.length ? "" : "disabled"}>Markdown</button></div>
     <h3>Source-side settings</h3><p class="small muted">Half the problem is solved before the app runs. Ship these to every figure source:</p>
     <div class="stack">
-      ${inViewer ? `<p class="tiny muted">PowerPoint templates (175 mm and 85 mm) are in the app's <code>presets/</code> folder.</p>` : `<div class="row"><a class="btn small" href="presets/Harmonize_template_175mm.pptx" download>PowerPoint template 175 mm</a><a class="btn small" href="presets/Harmonize_template_85mm.pptx" download>85 mm</a></div>`}
+      <div class="row"><a class="btn small download" href="presets/Harmonize_template_175mm.pptx" download data-template="175mm">PowerPoint template 175 mm</a><a class="btn small download" href="presets/Harmonize_template_85mm.pptx" download data-template="85mm">85 mm</a></div>
       <div class="row"><button class="btn small" id="dlRc">matplotlib rcParams (.py)</button><button class="btn small" id="dlPlotly">Plotly preset (.js)</button><button class="btn small" id="dlValues">Template values (.json)</button></div>
       <p class="tiny muted">Prism: export graphs as EMF or PDF and insert them (not copy-paste); set fonts to the template sizes. Lab apps (Correlate, Enrich, CytoPilot): export SVG with real text, the template font in pt, width in mm.</p>
     </div>`;
@@ -791,6 +791,20 @@ function bindGlobal() {
       for (const x of items) rejectFinding(state.project, x);
       endPreview();
       return reprocess();
+    }
+  });
+  // PowerPoint templates: plain links on a normal host; inside the claude.ai viewer (no .pptx
+  // serving, no anchor downloads) they come from presets/templates.json through the downloads capability.
+  document.addEventListener("click", async (e) => {
+    const a = e.target.closest("a[data-template]");
+    if (!a || !inViewer) return;
+    e.preventDefault();
+    try {
+      const { templates } = await (await fetch("presets/templates.json")).json();
+      const bin = Uint8Array.from(atob(templates[a.dataset.template]), (c) => c.charCodeAt(0));
+      await download(`Harmonize_template_${a.dataset.template}.pptx`, new Blob([bin]));
+    } catch (err) {
+      toast("Could not get the template: " + err.message, 5000);
     }
   });
   $("#howToUseLink").addEventListener("click", () => ($("#howTo").hidden = false));
