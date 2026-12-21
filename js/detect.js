@@ -319,7 +319,9 @@ export function assignRoles(fig, graphs) {
         continue;
       }
       // x tick labels: just below the x axis (horizontal or rotated).
-      if (b[1] >= g.xAxis.y - 1 && b[1] <= g.xAxis.y + tl + 0.6 * s + 6 && cx >= x0 - 2 * s && cx <= x1 + 2 * s && (horizontal || Math.abs(t.angle) <= 90) && txt.length <= 40) {
+      // Text with a row of other text between it and the axis is a title, however close it sits.
+      const rowAbove = () => texts.some((u) => u !== t && u.role !== "panel_letter" && u.bbox[1] >= g.xAxis.y - 1 && u.bbox[3] <= b[1] + 0.5 && u.bbox[0] >= x0 - 2 * s && u.bbox[2] <= x1 + 2 * s);
+      if (b[1] >= g.xAxis.y - 1 && b[1] <= g.xAxis.y + tl + 0.6 * s + 6 && cx >= x0 - 2 * s && cx <= x1 + 2 * s && (horizontal || Math.abs(t.angle) <= 90) && txt.length <= 40 && !rowAbove()) {
         const near = g.ticks.x.some((k) => Math.abs(k.at - cx) < 0.6 * s + boxW(b) / 2 && horizontal) ? 0.15 : 0;
         setRole(t, "tick_label", (numeric ? 0.8 : 0.65) + near, { graph: g.id, axis: "x" });
         continue;

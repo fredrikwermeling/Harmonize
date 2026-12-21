@@ -4,6 +4,7 @@ import { pt2mm, mm2pt, boxW, boxH, boxCenter, median, round } from "./geom.js";
 import { nodeText } from "./text-merge.js";
 import { maxSize, ROLE_LABELS } from "./detect.js";
 import { contentBBox } from "./figure.js";
+import { resizeText } from "./ops.js";
 import { allowedWidths, CHECKS } from "./template.js";
 import { hueFamily, colorDistance, colorName } from "./color.js";
 import { SYMBOL_FONT } from "./fonts.js";
@@ -103,14 +104,8 @@ export function checkPanelBalance(fig) {
 export function checkTemplateIdeas(fig, tpl) {
   if (tpl.styleSource === "template") return [];
   const out = [];
-  const text = checkRoleSizeTemplate(fig, tpl)[0];
-  if (text) {
-    const sizeOf = (id) => maxSize(fig.objects.find((o) => o.id === id));
-    const smaller = text.ops.every((op) => op.size < sizeOf(op.id));
-    const larger = text.ops.every((op) => op.size > sizeOf(op.id));
-    const dir = smaller ? "They are smaller than yours" : larger ? "They are larger than yours" : "Some are smaller and some larger than yours";
-    out.push({ ...text, check: "ideas.template", key: `ideas.template|${fig.id}|text`, subject: "text", message: text.message.replace(/^[^:]+: /, `${fig.name} (optional idea): `).replace(/Fix\?$/, `Try the template sizes? ${dir}; preview before deciding.`) });
-  }
+  const text = templateSizeIdea(fig, tpl);
+  if (text) out.push(text);
   const lines = checkStrokeWidthsTemplate(fig, tpl)[0];
   if (lines) out.push({ ...lines, check: "ideas.template", key: `ideas.template|${fig.id}|lines`, subject: "lines", message: lines.message.replace(/^[^:]+: /, `${fig.name} (optional idea): `).replace(/Change\?$/, "Try the template line widths? Preview before deciding.") });
   return out;
@@ -199,9 +194,79 @@ export function checkRoleSize(fig, tpl, ctx) {
     parts.push(`${off.length} ${ROLE_LABELS[role].toLowerCase()}${off.length > 1 ? "s" : ""} ${sizes} pt (most are ${want} pt)`);
   }
   if (!ops.length) return [];
+  ops.push(...keepTitleGaps(fig, new Map(ops.map((o) => [o.id, o.size]))));
   return [finding(fig, "typography.role_size", `${fig.name}: text sizes are uneven: ${parts.join("; ")}. Match the others?`, {
     subject: "size", ops, autoMessage: `${fig.name}: matched text sizes (${parts.join("; ")}).`,
   })];
+}
+
+// The optional text-size idea goes only halfway toward the template: jumping straight to its sizes
+// (e.g. 10 → 7 pt) is too drastic next to the user's own figures. Rounded to 0.5 pt, never below the
+// minimum size, and axis titles stay at least as large as tick labels.
+function templateSizeIdea(fig, tpl) {
+  const half = (s, want) => Math.max(tpl.minTextSize, Math.round(((s + want) / 2) * 2) / 2);
+  const items = [];
+  for (const t of texts(fig)) {
+    if (!t.role || t.needsReview || t.role === "panel_letter") continue;
+    const want = tpl.roles[t.role]?.size;
+    if (!want) continue;
+    const s = maxSize(t);
+    if (Math.abs(s - want) > 0.05) items.push({ t, s, to: half(s, want) });
+  }
+  const tickMax = Math.max(0, ...items.filter((x) => x.t.role === "tick_label").map((x) => x.to));
+  for (const x of items) if (x.t.role === "axis_title") x.to = Math.min(x.s, Math.max(x.to, tickMax));
+  const moved = items.filter((x) => Math.abs(x.to - x.s) > 0.05);
+  if (!moved.length) return null;
+  const byRole = {};
+  for (const x of moved) {
+    const m = (byRole[x.t.role] ||= new Map());
+    m.set(round(x.s, 1), x.to);
+  }
+  const desc = Object.entries(byRole).map(([r, m]) => `${ROLE_LABELS[r].toLowerCase()} ${[...m.keys()].join("/")} → ${[...new Set(m.values())].join("/")} pt`).join("; ");
+  const smaller = moved.every((x) => x.to < x.s), larger = moved.every((x) => x.to > x.s);
+  const dir = smaller ? "smaller than yours" : larger ? "larger than yours" : "some smaller, some larger than yours";
+  const ops = moved.map((x) => ({ op: "set_style", figure: fig.id, id: x.t.id, size: x.to }));
+  ops.push(...keepTitleGaps(fig, new Map(moved.map((x) => [x.t.id, x.to]))));
+  return finding(fig, "ideas.template", `${fig.name} (optional idea): ${moved.length} text size${moved.length > 1 ? "s" : ""} could move halfway toward the template (${desc}). Try it? The sizes are ${dir}; preview before deciding.`, {
+    key: `ideas.template|${fig.id}|text`, subject: "text", ops,
+  });
+}
+
+// When tick labels shrink they keep their edge at the axis, so the axis title would be left further away.
+// Move each axis title so its gap to the tick labels stays as it was, measured on resized copies.
+// sizes: text id → new size.
+export function keepTitleGaps(fig, sizes) {
+  const ops = [];
+  const after = (t) => {
+    if (!sizes.has(t.id)) return t.bbox;
+    const c = structuredClone(t);
+    resizeText(c, sizes.get(t.id));
+    return c.bbox;
+  };
+  for (const g of fig.graphs) {
+    const T = texts(fig).filter((t) => t.graph === g.id);
+    const labels = (axis) => T.filter((t) => t.role === "tick_label" && t.axis === axis);
+    const titles = (axis) => T.filter((t) => t.role === "axis_title" && t.axis === axis);
+    const yl = labels("y");
+    if (yl.length) {
+      const was = Math.min(...yl.map((t) => t.bbox[0])), now = Math.min(...yl.map((t) => after(t)[0]));
+      for (const t of titles("y")) {
+        if (t.bbox[2] > g.yAxis.x) continue;
+        const dx = now - (was - t.bbox[2]) - after(t)[2];
+        if (Math.abs(dx) > 0.05) ops.push({ op: "move", figure: fig.id, target: t.id, dx: round(pt2mm(dx), 2), dy: 0 });
+      }
+    }
+    const xl = labels("x");
+    if (xl.length) {
+      const was = Math.max(...xl.map((t) => t.bbox[3])), now = Math.max(...xl.map((t) => after(t)[3]));
+      for (const t of titles("x")) {
+        if (t.bbox[1] < g.xAxis.y) continue;
+        const dy = now + (t.bbox[1] - was) - after(t)[1];
+        if (Math.abs(dy) > 0.05) ops.push({ op: "move", figure: fig.id, target: t.id, dx: 0, dy: round(pt2mm(dy), 2) });
+      }
+    }
+  }
+  return ops;
 }
 
 function checkRoleSizeTemplate(fig, tpl) {
@@ -218,9 +283,11 @@ function checkRoleSizeTemplate(fig, tpl) {
     }
   }
   if (!ops.length) return [];
+  const n = ops.length;
+  ops.push(...keepTitleGaps(fig, new Map(ops.map((o) => [o.id, o.size]))));
   const desc = Object.entries(byRole).map(([r, sizes]) => `${ROLE_LABELS[r].toLowerCase()} ${[...new Set(sizes)].join("/")} → ${tpl.roles[r].size} pt`).join("; ");
-  return [finding(fig, "typography.role_size", `${fig.name}: ${ops.length} text size${ops.length > 1 ? "s" : ""} differ from the template (${desc}). Fix?`, {
-    subject: "size", ops, autoMessage: `${fig.name}: ${ops.length} text size${ops.length > 1 ? "s" : ""} set to role style (${desc}).`,
+  return [finding(fig, "typography.role_size", `${fig.name}: ${n} text size${n > 1 ? "s" : ""} differ from the template (${desc}). Fix?`, {
+    subject: "size", ops, autoMessage: `${fig.name}: ${n} text size${n > 1 ? "s" : ""} set to role style (${desc}).`,
   })];
 }
 

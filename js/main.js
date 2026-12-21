@@ -137,8 +137,9 @@ async function handleFiles(files) {
 // ---------- rendering ----------
 function render() {
   renderFigureList();
-  renderCanvas();
+  // The side panel first: its content can change the page layout, and the canvas fits to the space left.
   renderTab();
+  renderCanvas();
 }
 
 const isIdea = (x) => x.check?.startsWith("ideas.");
@@ -334,19 +335,23 @@ function renderCanvas() {
   const before = !pv && state.view === "before";
   const base = state.project.bases.get(f.id);
   const shown = pv ? (pv.show === "after" ? pv.fig : f) : before ? base : f;
+  // Rows around the canvas first, so the fit below measures the space that is really left.
+  $("#roleLegend").innerHTML = state.overlay === "roles" && !before && !pv
+    ? ROLES.map((r) => `<span><i style="border-color:${roleColor(r)}"></i>${ROLE_LABELS[r]}</span>`).join("") + `<span><i style="border-color:var(--r-review);border-style:dashed"></i>Needs review</span>`
+    : "";
   const svg = figureToSVG(shown, { fontNaming: state.svgFontNaming });
   const wrap = $("#canvasWrap");
   const fitK = Math.max(0.2, Math.min((wrap.clientWidth - 64) / shown.page.w, (wrap.clientHeight - 64) / shown.page.h));
-  const k = state.zoom === "fit" ? fitK : state.zoom;
+  // In a preview, keep the scale that was on screen before it opened: the preview bar takes height and the
+  // previewed figure may be a different size, and neither should nudge the zoom (it reads as part of the change).
+  if (!pv) state.fitK = { fig: f.id, k: fitK };
+  const k = state.zoom !== "fit" ? state.zoom : pv && state.fitK?.fig === f.id ? state.fitK.k : fitK;
   $("#zoomLabel").textContent = state.zoom === "fit" ? "Fit" : `${Math.round((k / (96 / 72)) * 100)}%`;
   paper.style.width = `${shown.page.w * k}px`;
   paper.style.height = `${shown.page.h * k}px`;
   const overlay = pv ? marksSVG(shown, previewMarks(pv, shown), k) : before ? "" : overlaySVG(f);
   paper.innerHTML = svg.replace(/^<\?xml[^>]*>\s*/, "").replace(/<!--.*?-->\s*/, "") + overlay;
   $("#figInfo").textContent = `${mm(shown.page.w)} × ${mm(shown.page.h)} mm${before ? " · original import" : ""} · ${f.graphs.length} graph${f.graphs.length === 1 ? "" : "s"} · ${f.panels.length} panel${f.panels.length === 1 ? "" : "s"}`;
-  $("#roleLegend").innerHTML = state.overlay === "roles" && !before && !pv
-    ? ROLES.map((r) => `<span><i style="border-color:${roleColor(r)}"></i>${ROLE_LABELS[r]}</span>`).join("") + `<span><i style="border-color:var(--r-review);border-style:dashed"></i>Needs review</span>`
-    : "";
 }
 
 // What to outline in a preview: each changed object, or for many small changes the area they sit in
@@ -356,11 +361,16 @@ function previewMarks(pv, shown) {
   if (c[side].length) return c[side];
   const b = c.many && c.focus?.[side];
   if (!b || !isFinite(b[0])) return [];
-  return boxW(b) * boxH(b) < 0.4 * shown.page.w * shown.page.h ? [b] : [];
+  // Only a compact area (one graph or panel, roughly): a box across several panels says nothing and covers them.
+  return boxW(b) * boxH(b) < 0.12 * shown.page.w * shown.page.h ? [Object.assign([...b], { area: true })] : [];
 }
 
 function marksSVG(f, boxes, k = 1) {
-  const r = boxes.map((b) => `<rect class="changemark" x="${b[0] - 1.5}" y="${b[1] - 1.5}" width="${boxW(b) + 3}" height="${boxH(b) + 3}"/>`).join("");
+  // An area box sits a little further out, unfilled, so it never tints or covers the lines it surrounds.
+  const r = boxes.map((b) => {
+    const pad = b.area ? 4 : 1.5;
+    return `<rect class="changemark${b.area ? " area" : ""}" x="${b[0] - pad}" y="${b[1] - pad}" width="${boxW(b) + 2 * pad}" height="${boxH(b) + 2 * pad}"/>`;
+  }).join("");
   return `<svg class="overlay" viewBox="0 0 ${f.page.w} ${f.page.h}" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">${r}${pointersSVG(f, boxes, k)}</svg>`;
 }
 

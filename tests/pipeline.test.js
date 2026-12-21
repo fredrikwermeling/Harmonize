@@ -341,7 +341,7 @@ test("default style source: sizes follow the figures, only outliers are suggeste
   const ref = p.context.styles;
   // No suggestion to shrink everything to the template's 6–7 pt.
   const sizes = f.findings.find((x) => x.check === "typography.role_size");
-  if (sizes) for (const op of sizes.ops) assert.ok(Object.values(ref.roleSizes).some((v) => Math.abs(Math.max(v, p.template.minTextSize) - op.size) < 0.01), "targets come from the figures");
+  if (sizes) for (const op of sizes.ops.filter((o) => o.op === "set_style")) assert.ok(Object.values(ref.roleSizes).some((v) => Math.abs(Math.max(v, p.template.minTextSize) - op.size) < 0.01), "targets come from the figures");
   const lines = f.findings.filter((x) => x.check === "lines.stroke_width");
   for (const x of lines) assert.ok(!/template/.test(x.message));
 });
