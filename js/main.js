@@ -372,18 +372,20 @@ function pointersSVG(f, boxes, k) {
   const len = 34 * u, head = 10 * u, gap = 4 * u;
   return boxes.map((b, i) => {
     const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
-    // Point at the middle of the longer side, coming in diagonally from the side with more room.
-    const tall = boxH(b) > boxW(b);
-    const fromLeft = cx < f.page.w / 2;
-    const fromAbove = cy > len + gap;
-    let tx, ty, ang;
-    if (tall) {
-      tx = fromLeft ? b[0] - gap : b[2] + gap; ty = cy;
-      ang = fromLeft ? 20 : 160;
-    } else {
-      tx = cx; ty = fromAbove ? b[1] - gap : b[3] + gap;
-      ang = fromAbove ? 70 : -70;
-    }
+    // Point at the middle of a side that leaves room for the arrow on the page: the longer side first,
+    // from the nearer page half, else any side with room.
+    const room = len + gap;
+    const sides = {
+      left: b[0] - room >= 0 && [b[0] - gap, cy, 20],
+      right: b[2] + room <= f.page.w && [b[2] + gap, cy, 160],
+      above: b[1] - room >= 0 && [cx, b[1] - gap, 70],
+      below: b[3] + room <= f.page.h && [cx, b[3] + gap, -70],
+    };
+    const near = cx < f.page.w / 2 ? ["left", "right"] : ["right", "left"];
+    const vert = cy > f.page.h / 2 ? ["below", "above"] : ["above", "below"];
+    const order = boxH(b) > boxW(b) ? [...near, ...vert] : [...vert, ...near];
+    const pick = order.map((k) => sides[k]).find(Boolean) || [b[0] + gap, b[1] + gap, -135];
+    const [tx, ty, ang] = pick;
     // Local frame: arrow points along +x with its tip at the origin.
     const shaft = `M ${-len} 0 L ${-head * 0.8} 0`;
     const tip = `M 0 0 L ${-head} ${-head * 0.55} L ${-head} ${head * 0.55} Z`;

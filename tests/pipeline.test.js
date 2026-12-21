@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs";
 import { importDocument, nodeText } from "../js/figure.js";
-import { analyzeFigure } from "../js/detect.js";
+import { analyzeFigure, isCaption } from "../js/detect.js";
 import { newProject, addFigures, processProject, acceptFinding, rejectFinding, serializeProject, loadProjectFile, acceptOps, attachPptx } from "../js/process.js";
 import { figureToSVG } from "../js/export-svg.js";
 import { figureToPDF } from "../js/export-pdf.js";
@@ -366,4 +366,13 @@ test("an error bar ending on the x axis is data, not an inward tick", () => {
   assert.equal(f.graphs[0].ticks.dir, "out");
   assert.ok(!f.graphs[0].ticks.x.some((t) => Math.abs(t.at - 70) < 1), "the error bar is not a tick");
   assert.ok(!f.findings.some((x) => /while most axis lines are/.test(x.message)), "no axis-width suggestion for the error bar");
+});
+
+test("the figure legend under the panels belongs to no panel", () => {
+  const fig = { page: { w: 500, h: 400 } };
+  const t = (text, bbox) => ({ type: "text", bbox, lines: [{ runs: [{ text }] }], text });
+  const caption = t("Figure 1. Neutrophil elastase PET tracks joint inflammation.", [10, 280, 490, 300]);
+  assert.equal(isCaption(fig, caption), true);
+  assert.equal(isCaption(fig, t("Time (days)", [40, 250, 90, 258])), false, "an axis title is not a caption");
+  assert.equal(isCaption(fig, t("Figure 1", [40, 250, 90, 258])), false, "a narrow label is not a caption");
 });

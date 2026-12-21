@@ -466,6 +466,15 @@ export function assignGraphMembers(fig, graphs, segments) {
 
 // ---------- Panels ----------
 
+// The figure legend pasted under the panels ("Figure 1. …"): a wide paragraph, not part of any panel.
+const CAPTION_START = /^\s*(supplementary\s+|extended\s+data\s+)?(figure|fig\.?)\s*S?\d+/i;
+export function isCaption(fig, o) {
+  if (o.type !== "text") return false;
+  const w = boxW(o.bbox), h = boxH(o.bbox);
+  if (w < 0.5 * fig.page.w) return false;
+  return CAPTION_START.test(nodeText(o)) || h > 0.15 * fig.page.h;
+}
+
 export function detectPanels(fig, graphs) {
   const letters = fig.objects.filter((o) => o.type === "text" && o.role === "panel_letter");
   const rowTol = 15;
@@ -509,6 +518,10 @@ export function detectPanels(fig, graphs) {
     }
     for (const o of fig.objects) {
       if (o.role === "panel_letter") continue;
+      if (isCaption(fig, o)) {
+        o.caption = true; // the figure legend belongs to no panel
+        continue;
+      }
       const p = o.graph ? graphOwner.get(o.graph) : owner(...boxCenter(o.bbox));
       if (p) {
         p.members.push(o.id);
