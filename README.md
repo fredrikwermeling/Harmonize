@@ -28,6 +28,8 @@ npm test             # node --test, 24 tests on synthetic fixtures
 npm run serve        # http://127.0.0.1:8080 (no-cache dev server)
 ```
 
+Releasing: `node scripts/bump-version.mjs <major.minor> "<what changed>"` sets the version badge and loads every script as `file?v=<version>` through the import map, so a browser never runs an older cached script under a newer page.
+
 Hosting: a static site with no build step, served by GitHub Pages from the `main` branch root. MuPDF (`mupdf@1.28.1`, including its 10 MB WebAssembly file) is vendored in `vendor/mupdf/` so the app also runs where CDN fetches are blocked; `jszip@3.10.1` comes from jsDelivr through the import map in `index.html`. Requires a current browser (JSON import attributes: Chrome 123+, Safari 17.2+, Firefox 138+).
 
 ## How it works
