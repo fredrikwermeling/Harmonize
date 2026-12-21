@@ -114,8 +114,18 @@ export function detectGraphs(fig, texts) {
       for (const t of ticks.sort((a, b) => a[key] - b[key])) if (!out.some((o) => Math.abs(o[key] - t[key]) < 0.5)) out.push(t);
       return out;
     };
-    const yTicks = dedupe(c.yTicks, "y1").filter((t) => !usedSeg.has(t));
-    const xTicks = dedupe(c.xTicks, "x1").filter((t) => !usedSeg.has(t));
+    // A line that touches an axis but points the other way from the real ticks, drawn thinner/thicker or in
+    // another colour than the axis, is data (e.g. an error bar ending on the x axis), not a tick.
+    const realTicks = (ticks, isOut, axis) => {
+      const nOut = ticks.filter(isOut).length;
+      if (nOut === 0 || nOut === ticks.length) return ticks;
+      const majOut = nOut >= ticks.length / 2;
+      return ticks.filter((t) => isOut(t) === majOut || (Math.abs(t.width - axis.width) <= 0.1 && t.color === axis.color));
+    };
+    const rawY = realTicks(c.yTicks, (t) => t.x1 < c.v.x1 - 0.2, c.v);
+    const rawX = realTicks(c.xTicks, (t) => t.y2 > c.h.y1 + 0.2, c.h);
+    const yTicks = dedupe(rawY, "y1").filter((t) => !usedSeg.has(t));
+    const xTicks = dedupe(rawX, "x1").filter((t) => !usedSeg.has(t));
     yTicks.forEach((t) => usedSeg.add(t));
     xTicks.forEach((t) => usedSeg.add(t));
     const outY = yTicks.filter((t) => t.x1 < c.v.x1 - 0.2).length;

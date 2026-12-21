@@ -206,6 +206,20 @@ function startPreview(findings, label) {
   state.view = "after";
   document.querySelectorAll("#viewMode button").forEach((x) => x.classList.toggle("on", x.dataset.view === "after"));
   render();
+  revealChange(state.preview.changed.focus?.after);
+}
+
+// If the change lies outside the visible part of the canvas, scroll it into the middle (zoom unchanged).
+function revealChange(box) {
+  if (!box || !isFinite(box[0])) return;
+  const wrap = $("#canvasWrap"), paper = $("#paper");
+  const k = paper.offsetWidth / (state.preview?.fig || fig()).page.w;
+  const x0 = paper.offsetLeft + box[0] * k, x1 = paper.offsetLeft + box[2] * k;
+  const y0 = paper.offsetTop + box[1] * k, y1 = paper.offsetTop + box[3] * k;
+  const pad = 60;
+  const visible = x0 >= wrap.scrollLeft + pad && x1 <= wrap.scrollLeft + wrap.clientWidth - pad && y0 >= wrap.scrollTop + pad && y1 <= wrap.scrollTop + wrap.clientHeight - pad;
+  if (visible) return;
+  wrap.scrollTo({ left: (x0 + x1) / 2 - wrap.clientWidth / 2, top: (y0 + y1) / 2 - wrap.clientHeight / 2, behavior: "smooth" });
 }
 
 // Preview a manuscript colour for a group label (null clears it); applied only on Accept.
@@ -327,7 +341,7 @@ function renderCanvas() {
   $("#zoomLabel").textContent = state.zoom === "fit" ? "Fit" : `${Math.round((k / (96 / 72)) * 100)}%`;
   paper.style.width = `${shown.page.w * k}px`;
   paper.style.height = `${shown.page.h * k}px`;
-  const overlay = pv ? marksSVG(shown, pv.show === "after" ? pv.changed.after : pv.changed.before) : before ? "" : overlaySVG(f);
+  const overlay = pv ? marksSVG(shown, previewMarks(pv, shown), k) : before ? "" : overlaySVG(f);
   paper.innerHTML = svg.replace(/^<\?xml[^>]*>\s*/, "").replace(/<!--.*?-->\s*/, "") + overlay;
   $("#figInfo").textContent = `${mm(shown.page.w)} × ${mm(shown.page.h)} mm${before ? " · original import" : ""} · ${f.graphs.length} graph${f.graphs.length === 1 ? "" : "s"} · ${f.panels.length} panel${f.panels.length === 1 ? "" : "s"}`;
   $("#roleLegend").innerHTML = state.overlay === "roles" && !before && !pv
@@ -335,9 +349,46 @@ function renderCanvas() {
     : "";
 }
 
-function marksSVG(f, boxes) {
+// What to outline in a preview: each changed object, or for many small changes the area they sit in
+// (unless that area is most of the figure, where flipping Before/After is the clearer comparison).
+function previewMarks(pv, shown) {
+  const c = pv.changed, side = pv.show === "after" ? "after" : "before";
+  if (c[side].length) return c[side];
+  const b = c.many && c.focus?.[side];
+  if (!b || !isFinite(b[0])) return [];
+  return boxW(b) * boxH(b) < 0.4 * shown.page.w * shown.page.h ? [b] : [];
+}
+
+function marksSVG(f, boxes, k = 1) {
   const r = boxes.map((b) => `<rect class="changemark" x="${b[0] - 1.5}" y="${b[1] - 1.5}" width="${boxW(b) + 3}" height="${boxH(b) + 3}"/>`).join("");
-  return `<svg class="overlay" viewBox="0 0 ${f.page.w} ${f.page.h}" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">${r}</svg>`;
+  return `<svg class="overlay" viewBox="0 0 ${f.page.w} ${f.page.h}" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">${r}${pointersSVG(f, boxes, k)}</svg>`;
+}
+
+// Transient arrows that point at each change, so a small change (a thin line, one tick) is easy to find.
+// Sized in screen pixels (k = px per pt), so they stay readable at any zoom; they fade out after a few seconds.
+function pointersSVG(f, boxes, k) {
+  if (!boxes.length || boxes.length > 8) return "";
+  const u = 1 / k; // one screen pixel in figure pt
+  const len = 34 * u, head = 10 * u, gap = 4 * u;
+  return boxes.map((b, i) => {
+    const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+    // Point at the middle of the longer side, coming in diagonally from the side with more room.
+    const tall = boxH(b) > boxW(b);
+    const fromLeft = cx < f.page.w / 2;
+    const fromAbove = cy > len + gap;
+    let tx, ty, ang;
+    if (tall) {
+      tx = fromLeft ? b[0] - gap : b[2] + gap; ty = cy;
+      ang = fromLeft ? 20 : 160;
+    } else {
+      tx = cx; ty = fromAbove ? b[1] - gap : b[3] + gap;
+      ang = fromAbove ? 70 : -70;
+    }
+    // Local frame: arrow points along +x with its tip at the origin.
+    const shaft = `M ${-len} 0 L ${-head * 0.8} 0`;
+    const tip = `M 0 0 L ${-head} ${-head * 0.55} L ${-head} ${head * 0.55} Z`;
+    return `<g class="pointer" transform="translate(${tx} ${ty}) rotate(${ang})" style="animation-delay:${i * 0.08}s"><g class="bob" style="animation-delay:${i * 0.08}s;--bob:${-8 * u}px"><path class="pshaft halo" d="${shaft}" style="stroke-width:${5.5 * u}"/><path class="pshaft" d="${shaft}" style="stroke-width:${3 * u}"/><path class="phead" d="${tip}" style="stroke-width:${1.5 * u}"/></g></g>`;
+  }).join("");
 }
 
 function overlaySVG(f) {

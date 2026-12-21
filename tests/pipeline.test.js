@@ -345,3 +345,25 @@ test("default style source: sizes follow the figures, only outliers are suggeste
   const lines = f.findings.filter((x) => x.check === "lines.stroke_width");
   for (const x of lines) assert.ok(!/template/.test(x.message));
 });
+
+test("an error bar ending on the x axis is data, not an inward tick", () => {
+  // Axes 1.15 pt with outward ticks; a 0.57 pt green error bar ends exactly on the x axis.
+  const ticks = [20, 40, 60, 80].map((x) => `<line x1="${x}" y1="100" x2="${x}" y2="104" stroke="#000" stroke-width="1.15"/>`).join("")
+    + [20, 40, 60, 80].map((y) => `<line x1="16" y1="${y}" x2="20" y2="${y}" stroke="#000" stroke-width="1.15"/>`).join("");
+  const texts = [20, 40, 60, 80].map((x, i) => `<text x="${x}" y="112" font-family="Arial" font-size="7" text-anchor="middle">${i * 5}</text>`).join("")
+    + [20, 40, 60, 80].map((y, i) => `<text x="13" y="${y + 2}" font-family="Arial" font-size="7" text-anchor="end">${(4 - i) * 5}</text>`).join("");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">
+    <line x1="20" y1="10" x2="20" y2="100" stroke="#000" stroke-width="1.15"/>
+    <line x1="20" y1="100" x2="100" y2="100" stroke="#000" stroke-width="1.15"/>
+    ${ticks}${texts}
+    <line x1="70" y1="92" x2="70" y2="100" stroke="#2b8a3e" stroke-width="0.57"/>
+    <circle cx="70" cy="92" r="2" fill="#2b8a3e"/></svg>`;
+  const p = newProject();
+  addFigures(p, importDocument(Buffer.from(svg), "errbar.svg"));
+  processProject(p);
+  const f = p.figures[0];
+  assert.equal(f.graphs.length, 1);
+  assert.equal(f.graphs[0].ticks.dir, "out");
+  assert.ok(!f.graphs[0].ticks.x.some((t) => Math.abs(t.at - 70) < 1), "the error bar is not a tick");
+  assert.ok(!f.findings.some((x) => /while most axis lines are/.test(x.message)), "no axis-width suggestion for the error bar");
+});
