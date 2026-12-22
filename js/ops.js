@@ -437,6 +437,21 @@ export function applyOp(fig, op, template) {
       g.renamed = true;
       return `Group "${before}" renamed to "${op.name}".`;
     }
+    case "unclip": {
+      // Show objects whole: drop the clips that cut into them (clips that do not touch them stay).
+      let n = 0;
+      for (const id of op.ids) {
+        const o = fig.objects.find((x) => x.id === id);
+        if (!o?.clip?.length) continue;
+        const keep = o.clip.filter((c) => {
+          const b = fig.clips?.[c]?.bbox;
+          return b && b[0] <= o.bbox[0] && b[1] <= o.bbox[1] && b[2] >= o.bbox[2] && b[3] >= o.bbox[3];
+        });
+        if (keep.length !== o.clip.length) n++;
+        o.clip = keep;
+      }
+      return `${n} object${n === 1 ? "" : "s"} shown whole (clip removed).`;
+    }
     case "set_stroke_width": {
       if (!obj.stroke) return null;
       obj.stroke.width = op.width;

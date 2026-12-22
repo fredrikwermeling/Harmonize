@@ -26,7 +26,7 @@ Plain PDF or SVG from other sources (matplotlib, Plotly, the lab's apps) is acce
 
 ```sh
 npm install          # mupdf + jszip, for the tests only (the browser loads them from jsDelivr)
-npm test             # node --test, 27 tests on synthetic fixtures
+npm test             # node --test, 28 tests on synthetic fixtures
 npm run serve        # http://127.0.0.1:8080 (no-cache dev server)
 ```
 

@@ -432,3 +432,27 @@ test("an image's transparency (SMask) is kept, not shown as black", async () => 
   assert.equal(p[50 * st + 70 * 3], 255, "transparent part is white");
   assert.equal(p[50 * st + 130 * 3], 0, "opaque part stays black");
 });
+
+test("data points cut by the plot clip can be shown whole", () => {
+  // A bar graph whose plot-area clip cuts the top point in half (as Prism EMF → PowerPoint PDF does).
+  const ticks = [20, 40, 60, 80].map((x) => `<line x1="${x}" y1="100" x2="${x}" y2="104" stroke="#000" stroke-width="1"/>`).join("")
+    + [20, 40, 60, 80].map((y) => `<line x1="16" y1="${y}" x2="20" y2="${y}" stroke="#000" stroke-width="1"/>`).join("");
+  const texts = [20, 40, 60, 80].map((x, i) => `<text x="${x}" y="112" font-family="Arial" font-size="7" text-anchor="middle">${i}</text>`).join("")
+    + [20, 40, 60, 80].map((y, i) => `<text x="13" y="${y + 2}" font-family="Arial" font-size="7" text-anchor="end">${(4 - i) * 25}</text>`).join("");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">
+    <defs><clipPath id="plot"><rect x="20" y="20" width="80" height="80"/></clipPath></defs>
+    <line x1="20" y1="10" x2="20" y2="100" stroke="#000"/><line x1="20" y1="100" x2="100" y2="100" stroke="#000"/>
+    ${ticks}${texts}
+    <g clip-path="url(#plot)"><circle cx="50" cy="20" r="2.5" fill="#000"/><circle cx="60" cy="60" r="2.5" fill="#000"/><circle cx="70" cy="62" r="2.5" fill="#000"/></g></svg>`;
+  const p = newProject();
+  addFigures(p, importDocument(Buffer.from(svg), "clip.svg"));
+  processProject(p);
+  const f = p.figures[0];
+  const x = f.findings.find((y) => y.check === "graphs.clipped_points");
+  assert.ok(x, "suggestion offered");
+  assert.equal(x.ops[0].ids.length, 1, "only the cut point");
+  acceptFinding(p, x);
+  processProject(p);
+  const o = p.figures[0].objects.find((y) => y.id === x.ops[0].ids[0]);
+  assert.equal((o.clip || []).length, 0, "the point is no longer clipped");
+});

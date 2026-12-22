@@ -525,6 +525,36 @@ export function nearestStandard(tpl, wMM, hMM) {
   return best;
 }
 
+// Data points at an axis limit are often cut in half by the plot-area clip that Prism puts into an EMF;
+// PowerPoint shows them whole on screen but its PDF keeps the clip. Offer to show them whole.
+export function checkClippedPoints(fig) {
+  const out = [];
+  const clips = fig.clips || {};
+  for (const g of fig.graphs) {
+    const cut = [];
+    for (const id of g.members.data) {
+      const o = fig.objects.find((x) => x.id === id);
+      if (!o || o.type !== "path" || !o.clip?.length || !o.fill) continue;
+      // Markers only: small, roughly square shapes.
+      const w = boxW(o.bbox), h = boxH(o.bbox);
+      if (w > mm2pt(4) || h > mm2pt(4) || w < 0.5 || Math.max(w, h) > 2.5 * Math.min(w, h)) continue;
+      const cutBy = o.clip.filter((c) => {
+        const b = clips[c]?.bbox;
+        if (!b) return false;
+        const outside = Math.max(b[0] - o.bbox[0], b[1] - o.bbox[1], o.bbox[2] - b[2], o.bbox[3] - b[3]);
+        return outside > 0.15 && outside < 0.75 * Math.max(w, h); // partly cut, not hidden
+      });
+      if (cutBy.length) cut.push(o.id);
+    }
+    if (cut.length) {
+      out.push(finding(fig, "graphs.clipped_points", `${g.name}: ${cut.length} data point${cut.length > 1 ? "s are" : " is"} cut off at the edge of the plot (already so in the PDF: Prism clips points at the axis limits, which PowerPoint shows whole on screen but not in its PDF). Show ${cut.length > 1 ? "them" : "it"} whole?`, {
+        subject: "clipped:" + g.id, ops: [{ op: "unclip", figure: fig.id, ids: cut }], objects: cut,
+      }));
+    }
+  }
+  return out;
+}
+
 export function checkGraphSizes(fig, tpl) {
   // Graphs with the same size and nearest standard get one combined suggestion. Sizes are judged
   // as they will be after a pending width change (accepted width scaling always runs first).
@@ -839,6 +869,7 @@ export const CHECK_FUNCS = {
   "graphs.size_standard": checkGraphSizes,
   "graphs.row_alignment": checkRowAlignment,
   "graphs.unit_notation": checkUnits,
+  "graphs.clipped_points": checkClippedPoints,
   "layout.grid": checkGrid,
   "layout.panel_sequence": checkPanelSequence,
   "colors.group_labels": checkGroupColors,

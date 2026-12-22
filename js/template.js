@@ -13,6 +13,7 @@ export const CHECKS = [
   { id: "lines.ticks", area: "Lines", label: "Tick length and direction consistent", level: "suggest" },
   { id: "graphs.size_standard", area: "Graphs", label: "Axis box matches nearest size standard", level: "suggest" },
   { id: "graphs.row_alignment", area: "Graphs", label: "Graphs in the same row aligned on x-axis baseline", level: "suggest" },
+  { id: "graphs.clipped_points", area: "Graphs", label: "Data points cut off at the edge of the plot", level: "suggest" },
   { id: "graphs.unit_notation", area: "Graphs", label: "Unit notation consistent, e.g. \"Time (h)\" vs \"Time [h]\"", level: "suggest" },
   { id: "layout.width", area: "Layout", label: "Total width is an allowed column width", level: "suggest" },
   { id: "layout.grid", area: "Layout", label: "Even white space between panels in a row", level: "suggest" },
