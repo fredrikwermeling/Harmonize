@@ -959,7 +959,8 @@ function diffDetail(op) {
 
 function tabExport(f) {
   const p = state.project;
-  return `<h3>Current figure</h3>${f ? `<p class="small">${esc(f.name)} · ${mm(f.page.w)} × ${mm(f.page.h)} mm</p>
+  const where = state.folder ? `<p class="small">Files are saved to 📁 ${esc(state.folder.name)}/${EXPORT_DIR}.</p>` : "";
+  return `${where}<h3>Current figure</h3>${f ? `<p class="small">${esc(f.name)} · ${mm(f.page.w)} × ${mm(f.page.h)} mm</p>
     <div class="row"><button class="btn download" data-exp="svg">SVG</button><button class="btn download" data-exp="pdf">PDF</button><button class="btn download" data-exp="pptx">PowerPoint</button><button class="btn small download" data-exp="panels">Per-panel SVG + PDF</button></div>
     <h3>For Word</h3><div class="row"><button class="btn" data-exp="copy" title="Copy the figure as a 300 ppi picture; paste it into Word with ⌘V / Ctrl+V">Copy image</button><button class="btn download" data-exp="png">PNG</button></div>
     <p class="tiny muted">A 300 ppi picture at the figure's true size, for a readable manuscript draft in Word (works in every Word version). Word for Microsoft 365 also takes the SVG (Insert → Pictures), which stays sharp at any zoom. For the journal, use the PDF or SVG.</p>` : noFig}
@@ -1443,6 +1444,9 @@ function exportFigureFiles(f, files) {
   return fallbacks;
 }
 
+// One exported file: into the project folder when one is linked, else a download.
+const saveOutput = (name, data, type) => saveFiles([{ name, data, type }], name);
+
 // Save files one by one; only many or large files come as one ZIP.
 const ZIP_OVER_FILES = 10, ZIP_OVER_BYTES = 40 * 1024 * 1024;
 async function saveFiles(files, zipName) {
@@ -1454,7 +1458,7 @@ async function saveFiles(files, zipName) {
         await w.write(f.data);
         await w.close();
       }
-      toast(`Saved ${files.length} files to ${state.folder.name}/${EXPORT_DIR}.`, 4000);
+      toast(files.length === 1 ? `Saved ${files[0].name} to ${state.folder.name}/${EXPORT_DIR}.` : `Saved ${files.length} files to ${state.folder.name}/${EXPORT_DIR}.`, 4000);
       return "folder";
     } catch (err) {
       toast(`Could not write to the project folder (${err.message}); downloading instead.`, 5000);
@@ -1477,7 +1481,7 @@ async function saveFiles(files, zipName) {
 async function exportPptx(figs, name) {
   const templateBytes = new Uint8Array(await (await fetch("presets/Harmonize_template_175mm.pptx")).arrayBuffer());
   const bytes = await figuresToPPTX(figs, { templateBytes, fonts: state.fonts, fontNaming: state.svgFontNaming });
-  download(name, bytes, "application/vnd.openxmlformats-officedocument.presentationml.presentation");
+  await saveOutput(name, bytes, "application/vnd.openxmlformats-officedocument.presentationml.presentation");
 }
 
 async function exportCurrent(kind) {
@@ -1496,14 +1500,14 @@ async function exportCurrent(kind) {
     return;
   }
   await busy("Exporting…", async () => {
-    if (kind === "svg") download(`${safeName(f.name)}.svg`, figureToSVG(f, { fontNaming: state.svgFontNaming }), "image/svg+xml");
+    if (kind === "svg") await saveOutput(`${safeName(f.name)}.svg`, figureToSVG(f, { fontNaming: state.svgFontNaming }), "image/svg+xml");
     if (kind === "pdf") {
       const { bytes, fallbacks } = figureToPDF(f, { fonts: state.fonts });
-      download(`${safeName(f.name)}.pdf`, bytes, "application/pdf");
+      await saveOutput(`${safeName(f.name)}.pdf`, bytes, "application/pdf");
       if (fallbacks.length) toast(`PDF uses a Helvetica-compatible font for ${fallbacks.join(", ")}. Load the font files for the real family.`, 6000);
     }
     if (kind === "pptx") await exportPptx([f], `${safeName(f.name)}.pptx`);
-    if (kind === "png") download(`${safeName(f.name)}.png`, figureToPNG(f, state.fonts), "image/png");
+    if (kind === "png") await saveOutput(`${safeName(f.name)}.png`, figureToPNG(f, state.fonts), "image/png");
 
     if (kind === "panels") {
       const files = [];
