@@ -47,7 +47,15 @@ function fontAttrs(r, opts) {
 
 function textSVG(t, opts) {
   const first = t.lines[0];
-  const r0 = first.runs[0];
+  // Base style: the one most of the text has (by characters), so only exceptions carry their own font,
+  // as Illustrator writes it (a legend is normal text with a few bold words, not bold text with exceptions).
+  const weight = new Map();
+  for (const l of t.lines) for (const r of l.runs) {
+    if (r.shift) continue;
+    const k = `${r.family}|${!!r.bold}|${!!r.italic}|${r.size}|${r.color}`;
+    weight.set(k, { r, n: (weight.get(k)?.n || 0) + r.text.length });
+  }
+  const r0 = [...weight.values()].sort((a, b) => b.n - a.n)[0]?.r || first.runs[0];
   const rad = (t.angle * Math.PI) / 180;
   const c = Math.cos(rad), s = Math.sin(rad);
   const x0 = first.x, y0 = first.y;
@@ -63,7 +71,10 @@ function textSVG(t, opts) {
     let shifted = 0;
     const runs = l.runs.map((r) => {
       const a = [];
-      if (r.family !== r0.family) a.push(...fontAttrs(r, opts).slice(0, 1));
+      // PostScript names carry the weight and style (Arial-BoldMT), so a run that differs needs its own name;
+      // otherwise Illustrator is asked for "Arial-BoldMT, not bold", which does not exist.
+      const psDiffers = opts.fontNaming === "postscript" && (!!r.bold !== !!r0.bold || !!r.italic !== !!r0.italic);
+      if (r.family !== r0.family || psDiffers) a.push(...fontAttrs(r, opts).slice(0, 1));
       if (Math.abs(r.size - r0.size) > 0.001) a.push(`font-size="${n(r.size)}"`);
       if (r.bold !== r0.bold) a.push(`font-weight="${r.bold ? "bold" : "normal"}"`);
       if (r.italic !== r0.italic) a.push(`font-style="${r.italic ? "italic" : "normal"}"`);
