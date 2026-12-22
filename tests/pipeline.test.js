@@ -470,3 +470,13 @@ test("a graph is painted where its plot was, not where an early label assigned t
   const order = [...leaves(buildTree(fig))].map((l) => l.id);
   assert.ok(order.indexOf("bg") < order.indexOf("dots"), `background under the plot: ${order.join(", ")}`);
 });
+
+test("bar outlines standing on the axis are not ticks (open ∩ or closed)", async () => {
+  const { findSegments } = await import("../js/detect.js");
+  const stroke = { color: "#000000", width: 0.57, alpha: 1 };
+  const open = { id: "bar", type: "path", stroke, d: [["M", 10, 100], ["L", 10, 96], ["L", 18, 96], ["L", 18, 100]] };
+  const tick = { id: "tick", type: "path", stroke, d: [["M", 30, 100], ["L", 30, 103]] };
+  const segs = findSegments([open, tick]);
+  assert.ok(segs.filter((s) => s.obj === "bar").every((s) => s.closed), "bar sides marked as a shape");
+  assert.ok(segs.filter((s) => s.obj === "tick").every((s) => !s.closed), "a lone tick stays a tick");
+});

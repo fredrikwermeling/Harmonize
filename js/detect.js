@@ -46,6 +46,12 @@ export function findSegments(objects) {
         if (sp.cmds.some((c) => c[0] === "C")) continue;
         const pts = sp.cmds.filter((c) => c[0] !== "Z").map((c) => [c[1], c[2]]);
         const standalone = pts.length === 2;
+        // A side of a closed shape (a bar, a box) is never a tick, even where it stands on the axis.
+        // Prism draws bar outlines open, as "∩" (up, across, down) with the base on the axis: also a shape.
+        const eq = (a, b) => Math.abs(a - b) < 0.05;
+        const bar = pts.length === 4 && ((eq(pts[0][1], pts[3][1]) && eq(pts[1][1], pts[2][1]) && eq(pts[0][0], pts[1][0]) && eq(pts[2][0], pts[3][0])) ||
+          (eq(pts[0][0], pts[3][0]) && eq(pts[1][0], pts[2][0]) && eq(pts[0][1], pts[1][1]) && eq(pts[2][1], pts[3][1])));
+        const closed = bar || (pts.length >= 4 && (sp.cmds.some((c) => c[0] === "Z") || Math.hypot(pts[0][0] - pts.at(-1)[0], pts[0][1] - pts.at(-1)[1]) < 0.05));
         for (let i = 1; i < pts.length; i++) {
           const [x1, y1] = pts[i - 1], [x2, y2] = pts[i];
           const dx = Math.abs(x2 - x1), dy = Math.abs(y2 - y1);
@@ -53,7 +59,7 @@ export function findSegments(objects) {
           if (len < 0.3) continue;
           const orient = dy < 0.02 * len + 0.05 ? "h" : dx < 0.02 * len + 0.05 ? "v" : null;
           if (!orient) continue;
-          segs.push({ obj: o.id, kind: "stroke", standalone, cmd: sp.start, orient, x1: Math.min(x1, x2), x2: Math.max(x1, x2), y1: Math.min(y1, y2), y2: Math.max(y1, y2), len, width: o.stroke.width, color: o.stroke.color });
+          segs.push({ obj: o.id, kind: "stroke", standalone, closed, cmd: sp.start, orient, x1: Math.min(x1, x2), x2: Math.max(x1, x2), y1: Math.min(y1, y2), y2: Math.max(y1, y2), len, width: o.stroke.width, color: o.stroke.color });
         }
       }
     } else if (o.fill && !o.stroke) {
@@ -80,8 +86,8 @@ export function detectGraphs(fig, texts) {
   const segs = findSegments(fig.objects);
   const hs = segs.filter((s) => s.orient === "h" && s.len >= MIN_AXIS);
   const vs = segs.filter((s) => s.orient === "v" && s.len >= MIN_AXIS);
-  const shortH = segs.filter((s) => s.orient === "h" && s.len <= MAX_TICK);
-  const shortV = segs.filter((s) => s.orient === "v" && s.len <= MAX_TICK);
+  const shortH = segs.filter((s) => s.orient === "h" && s.len <= MAX_TICK && !s.closed);
+  const shortV = segs.filter((s) => s.orient === "v" && s.len <= MAX_TICK && !s.closed);
   const numeric = texts.filter((t) => NUMERIC.test(nodeText(t).trim()) && t.angle === 0);
 
   const cands = [];
