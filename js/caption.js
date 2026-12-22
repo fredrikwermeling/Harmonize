@@ -40,6 +40,31 @@ function lineGap(t) {
   return 1.2 * Math.max(...t.lines[0].runs.map((r) => r.size));
 }
 
+// A paragraph should not end on a line with one short word ("(F)."): bring the last word of the line above
+// down to keep it company, as long as that line keeps at least two words.
+function avoidRunts(lines, wWidth, space) {
+  for (let i = 1; i < lines.length; i++) {
+    const L = lines[i], P = lines[i - 1];
+    if (!L.last || P.last) continue;
+    const words = L.items.filter((k) => k.pieces);
+    const prevWords = P.items.filter((k) => k.pieces);
+    if (words.length !== 1 || prevWords.length < 3) continue;
+    const text = (k) => k.pieces.map((q) => q.text).join("");
+    const isOp = (k) => /[=<>±≤≥×]$/.test(text(k));
+    // Move P's last word (and the space before it) to the start of L; an operator ("=") keeps the
+    // words on both sides with it ("r(18) = 0.93").
+    do {
+      const w = P.items.pop();
+      let sp = null;
+      while (P.items.length && P.items[P.items.length - 1].space) sp = P.items.pop();
+      L.items.unshift(w, sp || { space: true, r: { ...w.pieces[0], bold: false, italic: false, shift: null } });
+    } while (isOp(L.items[0]) && P.items.filter((k) => k.pieces).length >= 3);
+    const measure = (items) => items.filter((k) => k.pieces).reduce((t, k) => t + wWidth(k), 0) + items.filter((k) => k.space).length * space;
+    P.natural = measure(P.items);
+    L.natural = measure(L.items);
+  }
+}
+
 // Rewrap: left edge x (pt), width (pt), justify (all lines but the last of each paragraph).
 export function layoutCaption(t, runs, { x, width, justify }) {
   const gap = lineGap(t);
@@ -62,36 +87,65 @@ export function layoutCaption(t, runs, { x, width, justify }) {
       }
     }
   }
+  // A line never starts with an operator: "=", "<" stay with the word before ("r(18) =" / "0.93").
+  const opWord = (k) => k?.pieces && /^[=<>≤≥±×]$/.test(k.pieces.map((q) => q.text).join(""));
+  for (let i = 2; i < tokens.length; i++) {
+    if (!opWord(tokens[i])) continue;
+    const a = tokens[i - 2], sa = tokens[i - 1];
+    if (!a?.pieces || !sa?.space) continue;
+    tokens.splice(i - 2, 3, { pieces: [...a.pieces, { ...sa.r, shift: null, text: " " }, ...tokens[i].pieces] });
+    i -= 2;
+  }
   const words = (list) => list.filter((k) => k.pieces);
   const wWidth = (k) => k.pieces.reduce((s, p) => s + adv(p), 0);
   const base = runs.find((r) => !r.shift) || runs[0];
   const space = adv(base, " ");
-  const lines = [];
-  let cur = [], curW = 0;
-  const flush = (last) => {
-    while (cur.length && cur[cur.length - 1].space) cur.pop();
-    lines.push({ items: cur, natural: curW, last });
-    cur = [];
-    curW = 0;
+  const wrap = (limit) => {
+    const lines = [];
+    let cur = [], curW = 0;
+    const flush = (last) => {
+      while (cur.length && cur[cur.length - 1].space) cur.pop();
+      lines.push({ items: cur, natural: curW, last });
+      cur = [];
+      curW = 0;
+    };
+    for (const k of tokens) {
+      if (k.br) {
+        flush(true);
+        lines[lines.length - 1].para = true;
+        continue;
+      }
+      if (k.space) {
+        if (cur.length) cur.push(k);
+        continue;
+      }
+      const w = wWidth(k);
+      const spaces = cur.length && cur[cur.length - 1].space ? space : 0;
+      if (cur.length && curW + spaces + w > limit + 0.01) flush(false);
+      if (cur.length && cur[cur.length - 1].space) curW += space;
+      cur.push(k);
+      curW += w;
+    }
+    flush(true);
+    return lines;
   };
-  for (const k of tokens) {
-    if (k.br) {
-      flush(true);
-      lines[lines.length - 1].para = true;
-      continue;
+  // Choose among wraps up to 4 % narrower than the width (still justified to the full width): no paragraph
+  // ending on one word ("(F)."), and no line with gaping word spaces. Only if no wrap avoids the lone word
+  // is a word moved down from the line above.
+  const runt = (ls) => ls.some((L, i) => L.last && i > 0 && !ls[i - 1].last && L.items.filter((k) => k.pieces).length === 1);
+  const looseness = (ls) => Math.max(0, ...ls.filter((L) => !L.last).map((L) => {
+    const n = L.items.reduce((t, k) => t + (k.space ? 1 : k.pieces.reduce((u, q) => u + (q.text.match(/ /g) || []).length, 0)), 0);
+    return n ? (width - L.natural) / n : 0;
+  }));
+  const badness = (ls) => (runt(ls) ? 1e3 : 0) + looseness(ls);
+  let lines = wrap(width);
+  if (justify || runt(lines)) {
+    for (let k = 1; k <= 8; k++) {
+      const alt = wrap(width * (1 - 0.005 * k));
+      if (badness(alt) < badness(lines) - 0.05) lines = alt;
     }
-    if (k.space) {
-      if (cur.length) cur.push(k);
-      continue;
-    }
-    const w = wWidth(k);
-    const spaces = cur.length && cur[cur.length - 1].space ? space : 0;
-    if (cur.length && curW + spaces + w > width + 0.01) flush(false);
-    if (cur.length && cur[cur.length - 1].space) curW += space;
-    cur.push(k);
-    curW += w;
   }
-  flush(true);
+  avoidRunts(lines, wWidth, space);
   // Paragraph starts: the line after a break.
   t.lines = lines.map((L, i) => {
     const pieces = [];
@@ -99,7 +153,8 @@ export function layoutCaption(t, runs, { x, width, justify }) {
       if (k.space) pieces.push({ ...k.r, shift: null, text: " " });
       else pieces.push(...k.pieces);
     }
-    const n = L.items.filter((k) => k.space).length;
+    // Word spacing stretches every space, the ones inside "a = b" too.
+    const n = pieces.reduce((t, q) => t + (q.text.match(/ /g) || []).length, 0);
     const line = { x, y: y0 + i * gap, runs: mergeRuns(pieces.length ? pieces : [{ ...base, text: " " }]) };
     if (i > 0 && lines[i - 1].para) line.para = true;
     if (justify && !L.last && n > 0 && words(L.items).length > 1) line.ws = (width - L.natural) / n;
