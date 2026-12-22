@@ -1,7 +1,7 @@
 // Harmonize UI controller.
 import JSZip from "jszip";
 import { importDocument, nodeText } from "./figure.js";
-import { newProject, addFigures, processProject, previewFindings, acceptFinding, rejectFinding, undoDecision, acceptOps, serializeProject, loadProjectFile, missingSources, attachPptx, decisionsFor, describeOp } from "./process.js";
+import { newProject, addFigures, processProject, previewFindings, acceptFinding, rejectFinding, undoDecision, acceptOps, serializeProject, loadProjectFile, missingSources, attachPptx, removeFigure, decisionsFor, describeOp } from "./process.js";
 import { figureToSVG } from "./export-svg.js";
 import { figureToPDF } from "./export-pdf.js";
 import { figuresToPPTX } from "./export-pptx.js";
@@ -160,7 +160,7 @@ function renderFigureList() {
   ul.innerHTML = figs.map((f) => {
     const c = counts(f);
     return `<li data-fig="${f.id}" class="${f.id === state.figId ? "on" : ""}">
-      <span class="fname" title="${esc(f.source?.file || f.name)}">${esc(f.name)}</span>
+      <span class="fhead"><span class="fname" title="${esc(f.source?.file || f.name)}">${esc(f.name)}</span><button class="fremove" data-remove="${f.id}" title="Remove this figure from the project" aria-label="Remove ${esc(f.name)}">×</button></span>
       <span class="fmeta"><span>${mm(f.page.w)} × ${mm(f.page.h)} mm</span>
       ${c.pending ? `<span class="pill pending">${c.pending} to review</span>` : ""}
       ${c.flags ? `<span class="pill flag">${c.flags} flagged</span>` : ""}
@@ -825,7 +825,33 @@ function bindGlobal() {
       handleFiles(e.dataTransfer.files);
     });
   }
+  // Remove a figure: a second click within 4 s confirms (no browser dialog).
+  let removeArmed = null;
   $("#figureList").addEventListener("click", (e) => {
+    const rm = e.target.closest("[data-remove]");
+    if (rm) {
+      e.stopPropagation();
+      const id = rm.dataset.remove;
+      if (removeArmed?.id !== id) {
+        if (removeArmed) clearTimeout(removeArmed.t);
+        document.querySelectorAll(".fremove.armed").forEach((b) => { b.classList.remove("armed"); b.textContent = "×"; });
+        rm.classList.add("armed");
+        rm.textContent = "Remove?";
+        removeArmed = { id, t: setTimeout(() => { removeArmed = null; rm.classList.remove("armed"); rm.textContent = "×"; }, 4000) };
+        return;
+      }
+      clearTimeout(removeArmed.t);
+      removeArmed = null;
+      if (state.preview?.figId === id) endPreview();
+      removeFigure(state.project, id);
+      processProject(state.project);
+      if (state.figId === id) {
+        state.figId = state.project.figures[0]?.id || null;
+        state.sel = null;
+      }
+      render();
+      return;
+    }
     const li = e.target.closest("[data-fig]");
     if (!li) return;
     state.figId = li.dataset.fig;

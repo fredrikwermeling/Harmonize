@@ -216,6 +216,15 @@ export function addFigures(project, figures, extra = {}) {
   }
 }
 
+// Take a figure out of the project: its import, its place in the order and its decisions.
+export function removeFigure(project, figId) {
+  project.bases.delete(figId);
+  project.figureOrder = project.figureOrder.filter((id) => id !== figId);
+  delete project.figureMeta[figId];
+  delete project.decisions[figId];
+  project.figures = project.figures.filter((f) => f.id !== figId);
+}
+
 export function acceptFinding(project, finding) {
   const dec = decisionsFor(project, finding.figure);
   dec.rejected = dec.rejected.filter((r) => r.key !== finding.key);

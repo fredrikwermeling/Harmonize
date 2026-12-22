@@ -135,6 +135,15 @@ a { color: var(--accent); }
 }
 .figure-list li:hover { background: var(--surface-2); }
 .figure-list li.on { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+.figure-list .fhead { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.figure-list .fhead .fname { flex: 1; min-width: 0; }
+.figure-list .fremove {
+  border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1;
+  padding: 0 4px; border-radius: 6px; opacity: 0; flex: none;
+}
+.figure-list li:hover .fremove, .figure-list li.on .fremove, .figure-list .fremove:focus-visible, .figure-list .fremove.armed { opacity: 1; }
+.figure-list .fremove:hover { color: var(--bad); background: var(--surface-2); }
+.figure-list .fremove.armed { font-size: 11px; color: #fff; background: var(--bad); padding: 2px 6px; }
 .figure-list .fname { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .figure-list .fmeta { display: flex; gap: 6px; flex-wrap: wrap; font-size: 11px; color: var(--muted); }
 .pill { display: inline-block; padding: 0 6px; border-radius: 9px; font-size: 11px; line-height: 17px; background: var(--surface-2); border: 1px solid var(--line); }
