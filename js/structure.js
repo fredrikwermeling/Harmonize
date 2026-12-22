@@ -34,7 +34,13 @@ export function buildTree(fig, { panelId = null } = {}) {
       const ids = (g.members[k] || []).filter((id) => order.has(id) && !placed.has(id));
       return group(label, ids.map(leaf), "part");
     });
-    return group(g.name, parts, "graph");
+    const node = group(g.name, parts, "graph");
+    // A graph sits where its plot (data, axes) was painted, not where a label assigned to it was: a label
+    // painted early (or wrongly assigned) must not lift the graph under a white background drawn before it,
+    // as with an SVG pasted into PowerPoint, whose background rectangle is painted just before the plot.
+    const plotZ = ["data", "axes"].flatMap((k) => g.members[k] || []).filter((id) => order.has(id)).map((id) => order.get(id));
+    if (node && plotZ.length) node.z = Math.min(...plotZ);
+    return node;
   };
 
   const pptxNode = (grp) => group(grp.name, grp.members.filter((id) => order.has(id) && !placed.has(id)).map(leaf), "pptx");

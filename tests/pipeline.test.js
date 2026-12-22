@@ -456,3 +456,17 @@ test("data points cut by the plot clip can be shown whole", () => {
   const o = p.figures[0].objects.find((y) => y.id === x.ops[0].ids[0]);
   assert.equal((o.clip || []).length, 0, "the point is no longer clipped");
 });
+
+test("a graph is painted where its plot was, not where an early label assigned to it was", async () => {
+  const { buildTree, leaves } = await import("../js/structure.js");
+  // A pasted SVG: white background (index 1) painted before the plot (2, 3); a label from elsewhere (0)
+  // was assigned to the graph as its title.
+  const ids = ["label", "bg", "dots", "axis"];
+  const fig = {
+    name: "t", objects: ids.map((id) => ({ id, type: "path" })), groups: [],
+    panels: [{ id: "panel_D", letter: "D", name: "Panel D", members: ids }],
+    graphs: [{ id: "g", name: "Panel D / Graph 1", panel: "D", members: { data: ["dots"], axes: ["axis"], title: ["label"] } }],
+  };
+  const order = [...leaves(buildTree(fig))].map((l) => l.id);
+  assert.ok(order.indexOf("bg") < order.indexOf("dots"), `background under the plot: ${order.join(", ")}`);
+});
