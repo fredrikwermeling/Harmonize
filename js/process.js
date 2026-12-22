@@ -269,6 +269,21 @@ export function acceptOps(project, ops, source = "ai", label = "") {
     }
     for (const fid of targets) {
       const dec = decisionsFor(project, fid);
+      // Moving an object by hand: one decision per object that keeps the total offset.
+      if (op.op === "move" && source === "manual" && typeof op.target === "string") {
+        const key = `move|${fid}|${op.target}`;
+        const prev = dec.accepted.find((a) => a.key === key)?.ops[0];
+        const dx = Math.round(((prev?.dx || 0) + op.dx) * 100) / 100, dy = Math.round(((prev?.dy || 0) + op.dy) * 100) / 100;
+        dec.accepted = dec.accepted.filter((a) => a.key !== key);
+        if (dx || dy) {
+          const mv = { ...op, figure: fid, dx, dy };
+          const dir = (v, pos, neg) => (v ? `${Math.abs(v)} mm ${v > 0 ? pos : neg}` : "");
+          const how = [dir(dx, "right", "left"), dir(dy, "down", "up")].filter(Boolean).join(", ");
+          dec.accepted.push({ key, check: source, message: `${label || `Moved ${op.target}`}: ${how}`, ops: [mv], source });
+        }
+        n++;
+        continue;
+      }
       // One decision per text role and per legend: a later edit replaces the earlier one.
       const key = op.op === "set_role" ? `role|${fid}|${op.id}` : op.op === "set_caption" ? `caption|${fid}|${op.id}` : `${source}|${fid}|${Date.now().toString(36)}${n}`;
       dec.accepted = dec.accepted.filter((a) => a.key !== key);

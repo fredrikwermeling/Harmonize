@@ -306,3 +306,5 @@ textarea { width: 100%; min-height: 120px; font-family: ui-monospace, SFMono-Reg
 .cap-edit:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .cap-tools { margin-bottom: 6px; }
 .review-note { margin: 6px 0 4px; padding: 8px 10px; border-radius: 8px; font-size: 12px; background: color-mix(in srgb, var(--r-review) 10%, transparent); border: 1px solid color-mix(in srgb, var(--r-review) 40%, transparent); }
+.overlay .hit.dragging { stroke-width: 2; stroke-dasharray: 3 2; fill: color-mix(in srgb, var(--accent) 12%, transparent); }
+.nudge .btn { min-width: 30px; }

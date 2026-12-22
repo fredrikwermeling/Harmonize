@@ -751,6 +751,40 @@ const ROLE_HELP = {
 };
 const ROLE_ARTICLE = (r) => (/^[aeiou]/i.test(ROLE_LABELS[r] || "") ? "an " : "a ") + (ROLE_LABELS[r] || "text").toLowerCase();
 
+// Move a text by hand: arrow buttons here, the arrow keys, or dragging it in the figure.
+function moveControls(f, o) {
+  const moved = decisionsFor(state.project, f.id).accepted.find((a) => a.key === `move|${f.id}|${o.id}`)?.ops[0];
+  const step = state.nudgeStep || 0.5;
+  return `<h3>Move</h3><div class="row nudge"><button class="btn small" data-nudge="-1,0" title="Left">←</button><button class="btn small" data-nudge="0,-1" title="Up">↑</button><button class="btn small" data-nudge="0,1" title="Down">↓</button><button class="btn small" data-nudge="1,0" title="Right">→</button>
+    <label class="field inline">step <select id="nudgeStep">${[0.1, 0.25, 0.5, 1, 2].map((v) => `<option value="${v}" ${v === step ? "selected" : ""}>${v} mm</option>`).join("")}</select></label>
+    ${moved ? `<button class="btn small ghost" id="moveReset" title="Back to where it was in the PDF">Reset position</button>` : ""}</div>
+    <p class="tiny muted">Or drag the text in the figure (Text roles view), or use the arrow keys (Shift: 2 mm, Alt: 0.1 mm).${moved ? ` Moved ${moved.dx} mm across, ${moved.dy} mm down from the original.` : ""}</p>`;
+}
+
+// Apply a manual move to the selected object (mm; right and down are positive). Quick moves in a row
+// (arrow keys) are gathered and applied together.
+let pendingMove = null;
+function moveSelected(dx, dy) {
+  const f = fig(), sel = state.sel;
+  if (!f || sel?.kind !== "object" || state.preview) return;
+  const o = f.objects.find((x) => x.id === sel.id);
+  if (!o) return;
+  if (!pendingMove) pendingMove = { dx: 0, dy: 0, id: o.id, label: `Moved ${o.type === "text" ? `“${nodeText(o).replace(/\s+/g, " ").slice(0, 40)}”` : o.id}` };
+  pendingMove.dx += dx;
+  pendingMove.dy += dy;
+  clearTimeout(pendingMove.t);
+  pendingMove.t = setTimeout(() => {
+    const m = pendingMove;
+    pendingMove = null;
+    acceptOps(state.project, [{ op: "move", figure: f.id, target: m.id, dx: round(m.dx, 2), dy: round(m.dy, 2) }], "manual", m.label);
+    const keep = state.sel;
+    reprocess();
+    state.sel = keep;
+    renderCanvas();
+    renderTab();
+  }, 180);
+}
+
 function tabInspector(f) {
   if (!f) return noFig;
   const sel = state.sel;
@@ -788,6 +822,7 @@ function tabInspector(f) {
       ${o.pptx ? `<dt>PowerPoint</dt><dd>${esc(o.pptx.font || "theme font")} ${o.pptx.size ?? "?"} pt · shape “${esc(o.pptx.shape)}”</dd>` : ""}
       <dt>Panel / graph</dt><dd>${esc(o.panel || "–")} / ${esc(f.graphs.find((g) => g.id === o.graph)?.name || "–")}${o.axis ? ` (${o.axis} axis)` : ""}</dd>
       <dt>Position</dt><dd>${mm(o.bbox[0])} mm from left, ${mm(o.bbox[1])} mm from top${o.angle ? ` · rotated ${o.angle}°` : ""}</dd></dl>
+      ${moveControls(f, o)}
       <h3>Change style</h3><div class="row"><label class="field inline">Size <input type="number" id="tSize" step="0.5" min="2" value="${round(maxSize(o), 2)}"></label>
       <label class="field inline"><input type="checkbox" id="tBold" ${r.bold ? "checked" : ""}> Bold</label><label class="field inline"><input type="checkbox" id="tItalic" ${r.italic ? "checked" : ""}> Italic</label>
       <button class="btn small" id="tStyle">Apply</button></div>`;
@@ -1175,8 +1210,51 @@ function bindGlobal() {
     wrap.scrollTop = paper.offsetTop + py * next - (e.clientY - r.top);
   }, { passive: false });
 
+  // Arrow keys move the selected object (not while typing in a field).
+  document.addEventListener("keydown", (e) => {
+    const dirs = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    if (!dirs[e.key] || state.sel?.kind !== "object" || state.preview) return;
+    if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
+    e.preventDefault();
+    const st = e.shiftKey ? 2 : e.altKey ? 0.1 : state.nudgeStep || 0.5;
+    moveSelected(dirs[e.key][0] * st, dirs[e.key][1] * st);
+  });
+  // Drag a text (its outline in the Text roles view) to move it; a click without moving still selects it.
+  let drag = null, dragged = false;
+  $("#paper").addEventListener("pointerdown", (e) => {
+    const el = e.target.closest("[data-obj]");
+    if (!el || state.preview || e.button !== 0) return;
+    drag = { el, id: el.dataset.obj, x: e.clientX, y: e.clientY, moving: false };
+    dragged = false;
+  });
+  window.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const dxp = e.clientX - drag.x, dyp = e.clientY - drag.y;
+    if (!drag.moving && Math.hypot(dxp, dyp) < 4) return;
+    drag.moving = true;
+    const k = $("#paper").offsetWidth / fig().page.w; // screen px per pt
+    drag.el.setAttribute("transform", `translate(${dxp / k} ${dyp / k})`);
+    drag.el.classList.add("dragging");
+  });
+  window.addEventListener("pointerup", (e) => {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    if (!d.moving) return;
+    dragged = true;
+    const k = $("#paper").offsetWidth / fig().page.w;
+    const toMM = (px) => Math.round(((px / k) * 25.4) / 72 * 10) / 10;
+    state.sel = { kind: "object", id: d.id };
+    state.tab = "inspector";
+    moveSelected(toMM(e.clientX - d.x), toMM(e.clientY - d.y));
+  });
+
   $("#paper").addEventListener("click", (e) => {
     if (state.preview) return;
+    if (dragged) {
+      dragged = false;
+      return;
+    }
     const obj = e.target.closest("[data-obj]")?.dataset.obj;
     const graph = e.target.closest("[data-graph]")?.dataset.graph;
     const hit = obj || graph ? null : hitTest(e);
@@ -1323,6 +1401,18 @@ async function onTabClick(e) {
     const targets = what === "both" ? ["fill", "stroke"] : [what];
     return manual(targets.map((target) => ({ op: "set_color", id: state.sel.id, target, color: $("#pColorV").value })), "Colour set manually");
   }
+  if (data("nudge")) {
+    const [x, y] = data("nudge").split(",").map(Number);
+    const st = state.nudgeStep || 0.5;
+    return moveSelected(x * st, y * st);
+  }
+  if (t.id === "moveReset") {
+    undoDecision(p, f.id, `move|${f.id}|${state.sel.id}`);
+    const keep = state.sel;
+    reprocess();
+    state.sel = keep;
+    return renderTab();
+  }
   if (t.id === "tRoleOk") return manual({ op: "set_role", id: state.sel.id, role: fig().objects.find((o) => o.id === state.sel.id).role });
   if (t.id === "tSetText") return manual({ op: "set_text", id: state.sel.id, text: $("#tText").value.replace(/\\n/g, "\n") });
   if (data("capcmd")) {
@@ -1415,6 +1505,10 @@ async function onTabChange(e) {
   const t = e.target;
   const p = state.project;
   const f = fig();
+  if (t.id === "nudgeStep") {
+    state.nudgeStep = parseFloat(t.value);
+    return;
+  }
   if (t.id === "tRole") {
     acceptOps(p, [{ op: "set_role", figure: f.id, id: state.sel.id, role: t.value }], "manual");
     return busy("Applying…", async () => reprocess());
