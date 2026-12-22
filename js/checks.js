@@ -865,6 +865,12 @@ export function checkEffects(fig) {
   const names = { transparency: "transparent objects", softmask: "soft masks (shadows/glow/fades)", gradient: "gradients", blend: "blend modes", pattern: "pattern fills" };
   const parts = Object.entries(counts).map(([k, n]) => `${n} ${names[k] || k}`);
   if (!parts.length) return [];
+  // Plain see-through fills (e.g. FlowJo gate fills and label boxes) print fine in PDF; say where, and when it matters.
+  if (Object.keys(counts).length === 1 && counts.transparency) {
+    const panels = [...new Set(ids.map((id) => fig.objects.find((o) => o.id === id)?.panel).filter(Boolean))].sort();
+    const where = panels.length ? ` in panel${panels.length > 1 ? "s" : ""} ${panels.join(", ")}` : "";
+    return [finding(fig, "effects.print", `${fig.name}: ${counts.transparency} partly see-through object${counts.transparency > 1 ? "s" : ""}${where} (e.g. faint gate fills or label boxes from flow plots). Fine in PDF and PNG; only a concern if the journal asks for EPS or PDF/X-1a.`, { subject: "effects", objects: [...new Set(ids)] })];
+  }
   return [finding(fig, "effects.print", `${fig.name}: ${parts.join(", ")}. These may not print or convert as expected; check them in the PDF or flatten them in the source.`, { subject: "effects", objects: [...new Set(ids)] })];
 }
 
