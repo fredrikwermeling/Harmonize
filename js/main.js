@@ -108,14 +108,29 @@ function reprocess() {
   render();
 }
 
-async function handleFiles(files) {
+// fromFolder: files read from the project folder (figures removed from the project stay out, and the
+// figure on screen stays selected).
+async function handleFiles(files, { fromFolder = false } = {}) {
   const list = [...files];
   if (!list.length) return;
-  await busy("Converting…", async () => {
+  await busy(fromFolder ? "Loading figures from the folder…" : "Converting…", async () => {
     const added = [];
+    // Dropped while a project folder is linked: the files go into the folder too, so they load next time.
+    if (!fromFolder && state.folder) {
+      for (const f of list.filter((x) => FIGURE_FILE.test(x.name))) {
+        try {
+          const w = await (await state.folder.handle.getFileHandle(f.name, { create: true })).createWritable();
+          await w.write(f);
+          await w.close();
+          state.folder.seen.set(f.name, (await (await state.folder.handle.getFileHandle(f.name)).getFile()).lastModified);
+        } catch (err) {
+          toast(`${f.name} could not be copied into the project folder: ${err.message}`, 5000);
+        }
+      }
+    }
     for (const f of list.filter((x) => /\.(pdf|svg)$/i.test(x.name))) {
       const bytes = new Uint8Array(await f.arrayBuffer());
-      const figs = importDocument(bytes, f.name);
+      const figs = importDocument(bytes, f.name).filter((g) => !fromFolder || !state.project.removed.includes(g.id));
       addFigures(state.project, figs);
       added.push(...figs);
     }
@@ -130,15 +145,145 @@ async function handleFiles(files) {
       return !n;
     });
     if (state.pendingPptx.length && !added.length) toast(`${state.pendingPptx.map((p) => p.name).join(", ")}: no PDF with the same name yet. Drop the PDF saved from it.`, 5000);
-    if (added.length) state.figId = added[0].id;
+    if (added.length && (!fromFolder || !fig())) state.figId = added[0].id;
     reprocess();
-    if (added.length) toast(`Imported ${added.length} figure${added.length > 1 ? "s" : ""}.`);
+    if (added.length && !fromFolder) toast(`Imported ${added.length} figure${added.length > 1 ? "s" : ""}.`);
   });
+}
+
+// ---------- project folder ----------
+// A folder holds the figure files and the project file (decisions, template, colors). Figures load from
+// it, changed files are picked up when you come back to the app, and the project file saves itself.
+// Needs the File System Access API (Chrome, Edge); the handle is remembered in IndexedDB.
+const PROJECT_FILE = "harmonize-project.json";
+const EXPORT_DIR = "Harmonize export";
+const folderSupported = typeof window.showDirectoryPicker === "function";
+const FIGURE_FILE = /\.(pdf|svg|pptx)$/i;
+
+async function pickFolder() {
+  if (!folderSupported) return toast("A project folder needs Chrome or Edge. In this browser, drop the figures and use Save project.", 6000);
+  let handle;
+  try {
+    handle = await window.showDirectoryPicker({ id: "harmonize-project", mode: "readwrite" });
+  } catch {
+    return; // cancelled
+  }
+  await openFolder(handle);
+}
+
+async function openFolder(handle) {
+  let json = null;
+  try {
+    json = JSON.parse(await (await (await handle.getFileHandle(PROJECT_FILE)).getFile()).text());
+  } catch { /* a new project folder */ }
+  try {
+    if (json) state.project = loadProjectFile(json);
+    else {
+      // A new folder: start from the template and decisions in use now, named after the folder.
+      state.project = loadProjectFile(serializeProject(state.project));
+      if (state.project.name === "Manuscript") state.project.name = handle.name;
+    }
+  } catch (err) {
+    return toast(`${PROJECT_FILE} in that folder could not be read: ${err.message}`, 6000);
+  }
+  endPreview();
+  state.figId = null;
+  state.sel = null;
+  state.folder = { handle, name: handle.name, seen: new Map(), saved: null };
+  $("#projectName").value = state.project.name;
+  idbPut("handles", "folder", handle);
+  const n = await scanFolder();
+  reprocess();
+  await saveFolderProject(true);
+  toast(n ? `Project folder “${handle.name}”: ${state.project.figures.length} figure${state.project.figures.length === 1 ? "" : "s"} loaded.` : `Project folder “${handle.name}” linked. Put the figure PDFs in it, or drop them here.`, 5000);
+}
+
+// Load figure files that are new or changed since they were last read. Returns how many were loaded.
+async function scanFolder() {
+  const f = state.folder;
+  if (!f) return 0;
+  const changed = [];
+  try {
+    for await (const [name, h] of f.handle.entries()) {
+      if (h.kind !== "file" || !FIGURE_FILE.test(name) || name.startsWith("~$") || name.startsWith(".")) continue;
+      const file = await h.getFile();
+      if (f.seen.get(name) === file.lastModified) continue;
+      f.seen.set(name, file.lastModified);
+      changed.push(file);
+    }
+  } catch (err) {
+    toast(`Could not read the project folder: ${err.message}`, 6000);
+    return 0;
+  }
+  // PDFs before PPTX, so a PPTX finds the figures it belongs to.
+  changed.sort((a, b) => /\.pptx$/i.test(a.name) - /\.pptx$/i.test(b.name) || a.name.localeCompare(b.name));
+  if (changed.length) await handleFiles(changed, { fromFolder: true });
+  return changed.length;
+}
+
+async function checkFolderUpdates({ quiet = false } = {}) {
+  const f = state.folder;
+  if (!f) return;
+  if ((await f.handle.queryPermission({ mode: "readwrite" })) !== "granted") return;
+  const first = f.seen.size === 0;
+  const before = new Map(f.seen);
+  const n = await scanFolder();
+  if (n && !first) {
+    const names = [...f.seen.keys()].filter((k) => before.get(k) !== f.seen.get(k));
+    toast(`Updated from the folder: ${names.join(", ")}. Your decisions were reapplied.`, 5000);
+  } else if (!quiet) toast("The figures are up to date with the folder.");
+}
+
+// Write the project file when something in it changed (decisions, template, colors, order).
+let folderSaveTimer = null;
+function scheduleFolderSave() {
+  if (!state.folder) return;
+  clearTimeout(folderSaveTimer);
+  folderSaveTimer = setTimeout(() => saveFolderProject(), 700);
+}
+async function saveFolderProject(force = false) {
+  const f = state.folder;
+  if (!f) return false;
+  const { savedAt, ...rest } = serializeProject(state.project);
+  const key = JSON.stringify(rest);
+  if (!force && key === f.saved) return true;
+  try {
+    const w = await (await f.handle.getFileHandle(PROJECT_FILE, { create: true })).createWritable();
+    await w.write(JSON.stringify({ ...rest, savedAt }, null, 2));
+    await w.close();
+    f.saved = key;
+    renderFolderBar();
+    return true;
+  } catch (err) {
+    toast(`Could not save the project file in the folder: ${err.message}`, 6000);
+    return false;
+  }
+}
+
+function unlinkFolder() {
+  state.folder = null;
+  idbDelete("handles", "folder");
+  renderFolderBar();
+  toast("Folder unlinked. The figures stay loaded; nothing in the folder was changed.", 4000);
+}
+
+function renderFolderBar() {
+  const bar = $("#folderBar");
+  if (!bar) return;
+  const f = state.folder;
+  if (f) {
+    bar.innerHTML = `<div class="folder-name" title="Figures load from this folder; changed files are picked up when you return to this tab; decisions save to ${PROJECT_FILE}">📁 ${esc(f.name)}</div>
+      <div class="row"><button class="btn small" id="folderCheck">Check for updates</button><button class="btn small ghost" id="folderUnlink">Unlink</button></div>`;
+  } else if (state.folderToReopen) {
+    bar.innerHTML = `<button class="btn small" id="folderReopen" title="Load the figures and decisions from this folder again">Reopen 📁 ${esc(state.folderToReopen.name)}</button>`;
+  } else bar.innerHTML = "";
 }
 
 // ---------- rendering ----------
 function render() {
   renderFigureList();
+  renderFolderBar();
+  scheduleFolderSave();
   // The side panel first: its content can change the page layout, and the canvas fits to the space left.
   renderTab();
   renderCanvas();
@@ -660,6 +805,20 @@ function tabManuscript() {
   html += s.colors.length ? `<table class="t"><tr><th>Label</th><th>Used</th><th>Set one color</th></tr>${s.colors.map((c) => `<tr><td>${esc(c.label)} ${ok(c.consistent)}</td><td>${c.uses.map((u) => `${sw(u.color)}<span class="small">${esc(u.figure)}${u.panel ? " " + esc(u.panel) : ""}</span>`).join("<br>")}</td>
       <td><span class="row"><input type="color" data-cmap="${esc(c.label.toLowerCase())}" value="${c.mapped || c.distinct[0]}">${c.mapped ? `<button class="btn small" data-cmapclear="${esc(c.label.toLowerCase())}">Clear</button>` : `<button class="btn small" data-cmapset="${esc(c.label.toLowerCase())}" data-color="${p.context?.majorityColor?.[c.label.toLowerCase()] || c.distinct[0]}">Use ${hueFamily(p.context?.majorityColor?.[c.label.toLowerCase()] || c.distinct[0])}</button>`}</span></td></tr>`).join("")}</table>
       <p class="small muted">The color mapping is saved in the project and applied to every figure.</p>` : `<p class="muted">No group labels with colors detected (legend entries or labels under bars).</p>`;
+  const ts = s.textSizes;
+  if (ts.roles.length) {
+    const short = { panel_letter: "Letters", axis_title: "Axis titles", tick_label: "Ticks", legend: "Legends", annotation: "Annotations", schematic: "Schematic" };
+    const cell = (row, r) => {
+      const v = row.sizes[r];
+      if (v == null) return `<td class="muted">–</td>`;
+      const off = Math.abs(v - ts.common[r]) > 0.4;
+      return `<td${off ? ` class="badc" title="Most figures use ${ts.common[r]} pt"` : ""}>${v}</td>`;
+    };
+    html += `<h3>Text sizes (pt, as printed)</h3><table class="t"><tr><th>Figure</th>${ts.roles.map((r) => `<th>${short[r]}</th>`).join("")}</tr>
+      ${ts.rows.map((row) => `<tr><td>${esc(row.figure)}${row.scaled ? ` <span class="muted small" title="After the suggested width change">(scaled)</span>` : ""}</td>${ts.roles.map((r) => cell(row, r)).join("")}</tr>`).join("")}
+      ${ts.rows.length > 1 ? `<tr><td class="muted">Most figures</td>${ts.roles.map((r) => `<td class="muted">${ts.common[r]}</td>`).join("")}</tr>` : ""}</table>
+      <p class="small muted">${ts.rows.length > 1 ? "Red: differs from what most figures use. The checklist of that figure suggests matching it." : "Load more figures of the manuscript (or link a project folder) to compare them."}</p>`;
+  }
   html += `<h3>Graph sizes</h3><p>${Object.entries(s.sizeCounts).map(([k, v]) => `<span class="pill">${esc(k)}: ${v}</span>`).join(" ") || "No graphs detected."}</p>`;
   if (s.graphs.length) html += `<table class="t"><tr><th>Figure</th><th>Graph</th><th>Axis box</th><th>Std</th></tr>${s.graphs.map((g) => `<tr><td>${esc(g.figure)}</td><td>${esc(g.graph)}</td><td>${g.w} × ${g.h}</td><td>${esc(g.standard)} ${ok(g.ok)}</td></tr>`).join("")}</table>`;
   html += `<h3>Terminology</h3>${s.terminology.length ? s.terminology.map((t) => `<p>${t.used.map((u) => `“${esc(u.variant)}” <span class="muted small">(${esc(u.figures.join(", "))})</span>`).join(" vs ")}</p>`).join("") : `<p class="muted">No variant spellings found.</p>`}`;
@@ -870,7 +1029,10 @@ function bindGlobal() {
     endPreview();
     render();
   });
-  $("#projectName").addEventListener("change", (e) => (state.project.name = e.target.value || "Manuscript"));
+  $("#projectName").addEventListener("change", (e) => {
+    state.project.name = e.target.value || "Manuscript";
+    scheduleFolderSave();
+  });
   // Reset: a second click within 4 s confirms (no browser dialog). Loaded font files are kept.
   let resetArmed = null;
   $("#resetApp").addEventListener("click", (e) => {
@@ -892,6 +1054,9 @@ function bindGlobal() {
     for (const k of ["ff2.template", "ff2.svgFontNaming"]) {
       try { localStorage.removeItem(k); } catch { /* storage unavailable */ }
     }
+    // The folder is unlinked first, so the empty project is never saved over its project file.
+    if (state.folder) state.folderToReopen = state.folder.handle;
+    state.folder = null;
     Object.assign(state, { project: newProject(), figId: null, sel: null, overlay: "roles", view: "after", zoom: "fit", tab: "checklist", pendingPptx: [], ai: null, svgFontNaming: "css" });
     endPreview();
     $("#projectName").value = state.project.name;
@@ -900,7 +1065,11 @@ function bindGlobal() {
     render();
     toast("Reset: figures, decisions and template cleared. Loaded font files are kept.", 4000);
   });
-  $("#saveProject").addEventListener("click", () => {
+  $("#saveProject").addEventListener("click", async () => {
+    if (state.folder) {
+      if (await saveFolderProject(true)) toast(`Saved to ${state.folder.name}/${PROJECT_FILE}. It also saves itself after each change.`, 4000);
+      return;
+    }
     download(`${safeName(state.project.name)}.harmonize.json`, JSON.stringify(serializeProject(state.project), null, 2), "application/json");
   });
   $("#openProject").addEventListener("change", async (e) => {
@@ -918,6 +1087,24 @@ function bindGlobal() {
     e.target.value = "";
   });
   $("#exportAll").addEventListener("click", exportAll);
+  $("#projectFolder").addEventListener("click", pickFolder);
+  $("#folderBar").addEventListener("click", async (e) => {
+    const id = e.target.closest("button")?.id;
+    if (id === "folderCheck") checkFolderUpdates();
+    if (id === "folderUnlink") unlinkFolder();
+    if (id === "folderReopen") {
+      const h = state.folderToReopen;
+      try {
+        if ((await h.requestPermission({ mode: "readwrite" })) !== "granted") return toast("Harmonize needs permission to read and save in the folder.", 5000);
+      } catch (err) {
+        return toast(`The folder could not be opened: ${err.message}`, 5000);
+      }
+      state.folderToReopen = null;
+      await openFolder(h);
+    }
+  });
+  // Coming back to the tab (after saving a new PDF from PowerPoint): pick up changed files.
+  window.addEventListener("focus", () => checkFolderUpdates({ quiet: true }));
   $("#fontInput").addEventListener("change", async (e) => {
     for (const f of e.target.files) {
       const data = new Uint8Array(await f.arrayBuffer());
@@ -1259,6 +1446,20 @@ function exportFigureFiles(f, files) {
 // Save files one by one; only many or large files come as one ZIP.
 const ZIP_OVER_FILES = 10, ZIP_OVER_BYTES = 40 * 1024 * 1024;
 async function saveFiles(files, zipName) {
+  if (state.folder) {
+    try {
+      const dir = await state.folder.handle.getDirectoryHandle(EXPORT_DIR, { create: true });
+      for (const f of files) {
+        const w = await (await dir.getFileHandle(f.name, { create: true })).createWritable();
+        await w.write(f.data);
+        await w.close();
+      }
+      toast(`Saved ${files.length} files to ${state.folder.name}/${EXPORT_DIR}.`, 4000);
+      return "folder";
+    } catch (err) {
+      toast(`Could not write to the project folder (${err.message}); downloading instead.`, 5000);
+    }
+  }
   const size = files.reduce((t, f) => t + (typeof f.data === "string" ? f.data.length : f.data.byteLength || f.data.size || 0), 0);
   if (files.length > ZIP_OVER_FILES || size > ZIP_OVER_BYTES) {
     const zip = new JSZip();
@@ -1335,12 +1536,47 @@ async function exportAll() {
 // ---------- fonts persisted in IndexedDB (convenience only) ----------
 function idb() {
   return new Promise((res, rej) => {
-    const r = indexedDB.open("figureforge2", 1);
-    r.onupgradeneeded = () => r.result.createObjectStore("fonts");
+    const r = indexedDB.open("figureforge2", 2);
+    r.onupgradeneeded = () => {
+      for (const st of ["fonts", "handles"]) if (!r.result.objectStoreNames.contains(st)) r.result.createObjectStore(st);
+    };
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
   });
 }
+async function idbPut(store, key, value) {
+  try {
+    const db = await idb();
+    db.transaction(store, "readwrite").objectStore(store).put(value, key);
+  } catch { /* not remembered */ }
+}
+async function idbDelete(store, key) {
+  try {
+    const db = await idb();
+    db.transaction(store, "readwrite").objectStore(store).delete(key);
+  } catch { /* nothing stored */ }
+}
+async function idbGet(store, key) {
+  try {
+    const db = await idb();
+    return await new Promise((res) => {
+      const r = db.transaction(store).objectStore(store).get(key);
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => res(undefined);
+    });
+  } catch {
+    return undefined;
+  }
+}
+// The folder of the last session: reopening needs a click (the browser asks for permission again).
+async function restoreFolder() {
+  if (!folderSupported) return;
+  const h = await idbGet("handles", "folder");
+  if (!h) return;
+  state.folderToReopen = h;
+  renderFolderBar();
+}
+
 async function saveFont(name, data) {
   try {
     const db = await idb();
@@ -1368,4 +1604,5 @@ function updateFontStatus() {
 
 bindGlobal();
 restoreFonts();
+restoreFolder();
 render();

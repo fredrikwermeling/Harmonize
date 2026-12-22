@@ -20,6 +20,7 @@ export function newProject(template) {
     decisions: {},
     figureOrder: [],
     figureMeta: {},
+    removed: [], // figures taken out of the project (not reloaded from the project folder)
     bases: new Map(), // figure id -> pristine import (not serialized)
     figures: [],
   };
@@ -210,6 +211,7 @@ export function processProject(project) {
 
 export function addFigures(project, figures, extra = {}) {
   for (const f of figures) {
+    project.removed = project.removed.filter((id) => id !== f.id);
     project.bases.set(f.id, f);
     if (!project.figureOrder.includes(f.id)) project.figureOrder.push(f.id);
     project.figureMeta[f.id] = { ...(project.figureMeta[f.id] || {}), name: f.name, source: f.source, ...extra };
@@ -218,6 +220,7 @@ export function addFigures(project, figures, extra = {}) {
 
 // Take a figure out of the project: its import, its place in the order and its decisions.
 export function removeFigure(project, figId) {
+  if (!project.removed.includes(figId)) project.removed.push(figId);
   project.bases.delete(figId);
   project.figureOrder = project.figureOrder.filter((id) => id !== figId);
   delete project.figureMeta[figId];
@@ -308,6 +311,7 @@ export function serializeProject(project) {
     decisions: project.decisions,
     figureOrder: project.figureOrder,
     figureMeta: project.figureMeta,
+    removed: project.removed,
   };
 }
 
@@ -319,6 +323,7 @@ export function loadProjectFile(json, existing) {
   p.decisions = json.decisions || {};
   p.figureOrder = json.figureOrder || [];
   p.figureMeta = json.figureMeta || {};
+  p.removed = json.removed || [];
   // Keep figures already loaded in this session.
   if (existing) for (const [id, b] of existing.bases) {
     p.bases.set(id, b);

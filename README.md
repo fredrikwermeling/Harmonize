@@ -17,6 +17,7 @@ Everything runs in the browser. Figures never leave the computer, and there is n
 
 The figure legend under the panels can be rewrapped to the figure's width, left-aligned or justified, and its text edited (bold, italic, super/subscript): Inspector → Edit figure legend.
 5. **Save project** stores the template, color mapping, role overrides and accepted or rejected decisions. After editing in PowerPoint, re-export the PDF, open the project and drop the PDF again: every decision is reapplied.
+   **Project folder** (Chrome, Edge) does this for you: pick a folder with the figure PDFs (and PPTX). They load from it, the project file (`harmonize-project.json`) saves itself there after every change, figures dropped in are copied into it, a PDF saved again from PowerPoint is picked up when you return to the tab (decisions reapplied), and Export all writes to `Harmonize export/` inside it. Next time, click "Reopen" in the sidebar.
 
 For the PDF to embed real Arial, load the font files once (sidebar → PDF fonts, e.g. `/System/Library/Fonts/Supplemental/Arial*.ttf` on macOS). They are kept in the browser's IndexedDB. Without them, a metric-compatible Helvetica clone (Nimbus Sans) is embedded.
 

@@ -78,7 +78,33 @@ export function manuscriptSummary(project) {
     return { figure: f.name, figureId: f.id, w: round(w, 1), h: round(pt2mm(f.page.h), 1), ok };
   });
 
-  return { colors, graphs, sizeCounts, terminology, letters, widths };
+  // Text sizes per role and figure, as printed (after a pending width change, like the graph sizes),
+  // next to the size most figures use, so differences between figures are visible at a glance.
+  const ROLES = ["panel_letter", "axis_title", "tick_label", "legend", "annotation", "schematic"];
+  const mode = (vals) => {
+    const c = new Map();
+    for (const v of vals) c.set(v, (c.get(v) || 0) + 1);
+    return [...c.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]?.[0];
+  };
+  const half = (v) => Math.round(v * 2) / 2;
+  const textRows = figs.map((f) => {
+    const g = f.graphs.find((x) => x.printMM);
+    const k = g ? g.printMM[0] / pt2mm(boxW(g.axisBox)) : 1;
+    const sizes = {};
+    for (const r of ROLES) {
+      const v = f.objects.filter((o) => o.type === "text" && o.role === r && !o.caption && !o.needsReview).map((o) => half(maxSize(o) * k));
+      if (v.length) sizes[r] = mode(v);
+    }
+    return { figure: f.name, figureId: f.id, sizes, scaled: Math.abs(k - 1) > 0.01 };
+  });
+  const common = {};
+  for (const r of ROLES) {
+    const v = textRows.map((row) => row.sizes[r]).filter((x) => x != null);
+    if (v.length) common[r] = mode(v);
+  }
+  const textSizes = { roles: ROLES.filter((r) => common[r] != null), rows: textRows, common };
+
+  return { colors, graphs, sizeCounts, terminology, letters, widths, textSizes };
 }
 
 export function colorLabel(c) {

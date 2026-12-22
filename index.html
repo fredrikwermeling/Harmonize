@@ -8,43 +8,43 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;500;600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/styles.css?v=1.20">
+  <link rel="stylesheet" href="css/styles.css?v=1.21">
   <script type="importmap">
   {
     "imports": {
       "mupdf": "./vendor/mupdf/mupdf.js",
       "jszip": "https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm",
-      "./js/ai.js": "./js/ai.js?v=1.20",
-      "./js/caption.js": "./js/caption.js?v=1.20",
-      "./js/changelist.js": "./js/changelist.js?v=1.20",
-      "./js/checks.js": "./js/checks.js?v=1.20",
-      "./js/color.js": "./js/color.js?v=1.20",
-      "./js/consistency.js": "./js/consistency.js?v=1.20",
-      "./js/detect.js": "./js/detect.js?v=1.20",
-      "./js/export-pdf.js": "./js/export-pdf.js?v=1.20",
-      "./js/export-pptx.js": "./js/export-pptx.js?v=1.20",
-      "./js/export-svg.js": "./js/export-svg.js?v=1.20",
-      "./js/figure.js": "./js/figure.js?v=1.20",
-      "./js/fonts.js": "./js/fonts.js?v=1.20",
-      "./js/geom.js": "./js/geom.js?v=1.20",
-      "./js/image-analysis.js": "./js/image-analysis.js?v=1.20",
-      "./js/import-pdf.js": "./js/import-pdf.js?v=1.20",
-      "./js/import-svg.js": "./js/import-svg.js?v=1.20",
-      "./js/main.js": "./js/main.js?v=1.20",
-      "./js/ops.js": "./js/ops.js?v=1.20",
-      "./js/pptx.js": "./js/pptx.js?v=1.20",
-      "./js/process.js": "./js/process.js?v=1.20",
-      "./js/report.js": "./js/report.js?v=1.20",
-      "./js/structure.js": "./js/structure.js?v=1.20",
-      "./js/template.js": "./js/template.js?v=1.20",
-      "./js/text-merge.js": "./js/text-merge.js?v=1.20",
-      "./changelist.schema.json": "./changelist.schema.json?v=1.20",
-      "./presets/journals.json": "./presets/journals.json?v=1.20"
+      "./js/ai.js": "./js/ai.js?v=1.21",
+      "./js/caption.js": "./js/caption.js?v=1.21",
+      "./js/changelist.js": "./js/changelist.js?v=1.21",
+      "./js/checks.js": "./js/checks.js?v=1.21",
+      "./js/color.js": "./js/color.js?v=1.21",
+      "./js/consistency.js": "./js/consistency.js?v=1.21",
+      "./js/detect.js": "./js/detect.js?v=1.21",
+      "./js/export-pdf.js": "./js/export-pdf.js?v=1.21",
+      "./js/export-pptx.js": "./js/export-pptx.js?v=1.21",
+      "./js/export-svg.js": "./js/export-svg.js?v=1.21",
+      "./js/figure.js": "./js/figure.js?v=1.21",
+      "./js/fonts.js": "./js/fonts.js?v=1.21",
+      "./js/geom.js": "./js/geom.js?v=1.21",
+      "./js/image-analysis.js": "./js/image-analysis.js?v=1.21",
+      "./js/import-pdf.js": "./js/import-pdf.js?v=1.21",
+      "./js/import-svg.js": "./js/import-svg.js?v=1.21",
+      "./js/main.js": "./js/main.js?v=1.21",
+      "./js/ops.js": "./js/ops.js?v=1.21",
+      "./js/pptx.js": "./js/pptx.js?v=1.21",
+      "./js/process.js": "./js/process.js?v=1.21",
+      "./js/report.js": "./js/report.js?v=1.21",
+      "./js/structure.js": "./js/structure.js?v=1.21",
+      "./js/template.js": "./js/template.js?v=1.21",
+      "./js/text-merge.js": "./js/text-merge.js?v=1.21",
+      "./changelist.schema.json": "./changelist.schema.json?v=1.21",
+      "./presets/journals.json": "./presets/journals.json?v=1.21"
     }
   }
   </script>
   <script type="module">
-    import("./js/main.js?v=1.20").catch((e) => {
+    import("./js/main.js?v=1.21").catch((e) => {
       const d = document.createElement("div");
       d.className = "load-error";
       d.textContent = "Harmonize could not start: " + (e && e.message ? e.message : e);
@@ -63,7 +63,7 @@
     <a href="https://correlate.cmm.se" target="_blank" rel="noopener noreferrer">Correlate</a>
     <a href="https://fredrikwermeling.github.io/GSEA_app/" target="_blank" rel="noopener noreferrer">Enrich</a>
     <a href="https://wermelinglab.com" target="_blank" rel="noopener noreferrer">Wermeling Lab</a>
-    <span class="version" title="Updated 2026-12-22: Figure legends no longer end on a lone word like &quot;(F).&quot;; &quot;=&quot; never starts a line">v.1.20</span>
+    <span class="version" title="Updated 2026-12-22: Project folder: figures load from it, updates are picked up, decisions save there; Manuscript tab compares text sizes across figures">v.1.21</span>
   </nav>
   <div class="topbar">
     <div class="brand">
@@ -71,6 +71,7 @@
       <input id="projectName" class="project-name" value="Manuscript" aria-label="Project name" spellcheck="false">
     </div>
     <div class="actions">
+      <button class="btn" id="projectFolder" title="Keep the project in a folder: figures load from it, updated PDFs are picked up, decisions save there (Chrome, Edge)">Project folder</button>
       <label class="btn" title="Open a saved project file (.json)">Open project<input type="file" id="openProject" accept=".json,application/json" hidden></label>
       <button class="btn" id="resetApp" title="Remove all figures and decisions and restore the default template">Reset</button>
       <button class="btn" id="saveProject" title="Save template, color mapping and decisions as JSON">Save project</button>
@@ -107,6 +108,7 @@
         <h2>Figures</h2>
         <span id="figCount" class="muted"></span>
       </div>
+      <div id="folderBar" class="folder-bar"></div>
       <ul id="figureList" class="figure-list"></ul>
       <div id="missingSources" class="missing"></div>
       <div class="fontbox">

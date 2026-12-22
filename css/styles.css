@@ -128,6 +128,9 @@ a { color: var(--accent); }
 .dropzone.over, .dropzone:hover { border-color: var(--accent); background: var(--accent-soft); }
 .side-head { display: flex; justify-content: space-between; align-items: baseline; }
 .side-head h2 { font-size: 13px; color: var(--green-800); }
+.folder-bar { display: flex; flex-direction: column; gap: 4px; margin: 2px 0 6px; }
+.folder-bar:empty { display: none; }
+.folder-bar .folder-name { font-size: 12px; font-weight: 600; color: var(--green-800); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .figure-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .figure-list li {
   padding: 7px 9px; border-radius: 8px; cursor: pointer; border: 1px solid transparent;
