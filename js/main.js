@@ -182,7 +182,7 @@ function signature(o) {
   const look = o.type === "text"
     ? o.lines.map((l) => [r1(l.x), r1(l.y), l.runs.map((r) => [r.text, r.size.toFixed(2), r.family, r.bold, r.italic, r.color])])
     : o.type === "path" ? [o.stroke?.width?.toFixed(3), o.stroke?.color, o.fill?.color, o.d.length] : (o.matrix || []).map(r1);
-  return JSON.stringify([o.bbox.map(r1), o.angle, look]);
+  return JSON.stringify([o.bbox.map(r1), o.angle, look, o.clip || []]);
 }
 
 // Objects that look different between two states of a figure, as boxes in each state.
@@ -303,11 +303,14 @@ function endPreview() {
   if (state.preview?.zoomBack) state.zoom = state.preview.zoomBack.zoom;
   state.preview = null;
   $("#previewBar").hidden = true;
+  $("#viewMode").hidden = false;
 }
 
 function renderPreviewBar() {
   const bar = $("#previewBar");
   const pv = state.preview;
+  // One Before/After at a time: while a preview is open, its own bar compares; the canvas toggle hides.
+  $("#viewMode").hidden = !!(pv && pv.figId === state.figId);
   if (!pv || pv.figId !== state.figId) {
     bar.hidden = true;
     return;

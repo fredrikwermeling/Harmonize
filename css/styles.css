@@ -159,6 +159,7 @@ a { color: var(--accent); }
 
 /* stage */
 .stage-bar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--surface); flex-wrap: wrap; }
+.seg[hidden] { display: none; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
 .seg button { border: 0; background: transparent; color: var(--fg); font: inherit; font-size: 12px; padding: 4px 9px; cursor: pointer; }
 .seg button + button { border-left: 1px solid var(--line); }
