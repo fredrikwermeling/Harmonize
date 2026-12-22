@@ -128,10 +128,12 @@ function drawText(dev, t, registry, ctm, fallbacks) {
   const rad = (t.angle * Math.PI) / 180;
   const u = [Math.cos(rad), Math.sin(rad)];
   const nrm = [-u[1], u[0]];
-  for (const l of t.lines) {
+  for (const line of t.lines) {
+    // Justified lines: draw words separately and add the extra space after each space.
+    const l = line.ws ? { ...line, runs: line.runs.flatMap((r) => r.text.split(/( )/).filter(Boolean).map((text) => ({ ...r, text }))) } : line;
     const fonts = l.runs.map((r) => pickFont(registry, r, t.srcFonts, fallbacks));
     const widths = l.runs.map((r, i) => advance(fonts[i], r.text, r.size));
-    const total = widths.reduce((a, b) => a + b, 0);
+    const total = widths.reduce((a, b) => a + b, 0) + (l.ws ? l.runs.filter((r) => r.text === " ").length * l.ws : 0);
     const start = t.anchor === "middle" ? -total / 2 : t.anchor === "end" ? -total : 0;
     let along = start;
     const host = Math.max(...l.runs.filter((r) => !r.shift).map((r) => r.size), l.runs[0].size);
@@ -144,7 +146,7 @@ function drawText(dev, t, registry, ctm, fallbacks) {
       const text = new mupdf.Text();
       text.showString(fonts[i], trm, r.text);
       dev.fillText(text, ctm, mupdf.ColorSpace.DeviceRGB, hexToRgb(r.color), r.alpha ?? 1);
-      along += widths[i];
+      along += widths[i] + (l.ws && r.text === " " ? l.ws : 0);
     });
   }
 }

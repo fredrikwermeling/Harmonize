@@ -100,6 +100,21 @@ export function checkPanelBalance(fig) {
   return out;
 }
 
+// Optional idea: a figure legend that is narrower or wider than the figure above it can be rewrapped to match.
+export function checkLegendWidth(fig) {
+  const cap = texts(fig).find((t) => t.caption);
+  if (!cap) return [];
+  const objs = fig.objects.filter((o) => !o.caption && o.bbox);
+  if (!objs.length) return [];
+  const x0 = Math.min(...objs.map((o) => o.bbox[0])), x1 = Math.max(...objs.map((o) => o.bbox[2]));
+  const cw = cap.captionLayout ? cap.captionLayout.width : boxW(cap.bbox);
+  if (Math.abs(cap.bbox[0] - x0) < mm2pt(1) && Math.abs(cw - (x1 - x0)) < mm2pt(1.5)) return [];
+  const justify = cap.captionLayout ? cap.captionLayout.justify : cap.lines.length > 2 && cap.lines.slice(0, -1).every((l) => Math.abs(l.w - cap.lines[0].w) < 0.02 * cap.lines[0].w);
+  return [finding(fig, "ideas.legend", `${fig.name} (optional idea): the figure legend is ${fmm(cw)} mm wide and the figure ${fmm(x1 - x0)} mm. Rewrap the legend to the figure's width${justify ? " (justified, as now)" : ""}? Its text size stays; to edit the text or alignment, click the legend.`, {
+    subject: "legend", ops: [{ op: "set_caption", figure: fig.id, id: cap.id, x: round(pt2mm(x0), 2), width: round(pt2mm(x1 - x0), 2), justify }],
+  })];
+}
+
 // Optional ideas in "match my figures" mode: what the template's fixed sizes would look like.
 export function checkTemplateIdeas(fig, tpl) {
   if (tpl.styleSource === "template") return [];
@@ -828,6 +843,7 @@ export const CHECK_FUNCS = {
   "images.aspect": checkImageAspect,
   "layout.balance": checkPanelBalance,
   "ideas.template": checkTemplateIdeas,
+  "ideas.legend": checkLegendWidth,
   "scitext.gene_italic": checkGeneItalic,
   "scitext.notation": checkNotation,
   "scitext.terminology": checkTerminology,

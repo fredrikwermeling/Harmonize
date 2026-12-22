@@ -288,3 +288,7 @@ textarea { width: 100%; min-height: 120px; font-family: ui-monospace, SFMono-Reg
 @media (prefers-reduced-motion: reduce) { .overlay .changemark, .overlay .pointer .bob { animation: none; } }
 .preview-bar[hidden] { display: none; }
 .tpl-h { font-size: 13px; margin: 18px 0 4px; padding: 6px 10px; border-radius: 6px; background: var(--green-600); color: #fff; }
+
+.cap-edit { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; min-height: 120px; max-height: 320px; overflow: auto; font: 12px/1.45 Arial, Helvetica, sans-serif; background: #fff; color: #000; }
+.cap-edit:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cap-tools { margin-bottom: 6px; }

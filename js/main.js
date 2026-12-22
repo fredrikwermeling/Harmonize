@@ -4,6 +4,7 @@ import { importDocument, nodeText } from "./figure.js";
 import { newProject, addFigures, processProject, previewFindings, acceptFinding, rejectFinding, undoDecision, acceptOps, serializeProject, loadProjectFile, missingSources, attachPptx, decisionsFor, describeOp } from "./process.js";
 import { figureToSVG } from "./export-svg.js";
 import { figureToPDF } from "./export-pdf.js";
+import { figuresToPPTX } from "./export-pptx.js";
 import { readPptx } from "./pptx.js";
 import { FontRegistry } from "./fonts.js";
 import { ROLES, ROLE_LABELS, maxSize } from "./detect.js";
@@ -15,6 +16,7 @@ import { instructionHeader } from "./changelist.js";
 import { pt2mm, round, boxW, boxH } from "./geom.js";
 import { hueFamily } from "./color.js";
 import { strokeRole } from "./checks.js";
+import { captionRuns } from "./caption.js";
 import journals from "../presets/journals.json" with { type: "json" };
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -517,10 +519,78 @@ function tabChecklist(f) {
   return html;
 }
 
+// The figure width the legend can match: the panels (everything except the legend itself).
+function figureSpan(f) {
+  const objs = f.objects.filter((o) => !o.caption && o.bbox);
+  const x0 = Math.min(...objs.map((o) => o.bbox[0])), x1 = Math.max(...objs.map((o) => o.bbox[2]));
+  return { x: round(pt2mm(x0), 1), width: round(pt2mm(x1 - x0), 1) };
+}
+
+const runHTML = (r) => {
+  let h = esc(r.text).replace(/\n/g, "<br>");
+  if (r.shift === "super") h = `<sup>${h}</sup>`;
+  if (r.shift === "sub") h = `<sub>${h}</sub>`;
+  if (r.italic) h = `<i>${h}</i>`;
+  if (r.bold) h = `<b>${h}</b>`;
+  return h;
+};
+
+// Read the legend editor back into runs: tags and inline styles both count.
+function editorRuns(el) {
+  const out = [];
+  const walk = (node, st) => {
+    if (node.nodeType === 3) {
+      out.push({ text: node.nodeValue.replace(/ /g, " ").replace(/\s*\n\s*/g, " "), ...st });
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    const tag = node.tagName.toLowerCase();
+    if (tag === "br") return out.push({ text: "\n", ...st });
+    const cs = node.style || {};
+    const next = {
+      bold: st.bold || tag === "b" || tag === "strong" || /bold|[6-9]00/.test(cs.fontWeight || ""),
+      italic: st.italic || tag === "i" || tag === "em" || cs.fontStyle === "italic",
+      shift: tag === "sup" || cs.verticalAlign === "super" ? "super" : tag === "sub" || cs.verticalAlign === "sub" ? "sub" : st.shift,
+    };
+    const block = (tag === "div" || tag === "p") && out.length && !out[out.length - 1].text.endsWith("\n");
+    if (block) out.push({ text: "\n", ...st });
+    for (const c of node.childNodes) walk(c, next);
+  };
+  for (const c of el.childNodes) walk(c, { bold: false, italic: false, shift: null });
+  // Merge neighbours with the same style.
+  const merged = [];
+  for (const r of out) {
+    const last = merged[merged.length - 1];
+    if (last && last.bold === r.bold && last.italic === r.italic && last.shift === r.shift) last.text += r.text;
+    else if (r.text) merged.push({ ...r });
+  }
+  return merged.map((r) => ({ text: r.text, ...(r.bold ? { bold: true } : {}), ...(r.italic ? { italic: true } : {}), ...(r.shift ? { shift: r.shift } : {}) }));
+}
+
+function legendEditor(f, o) {
+  const span = figureSpan(f);
+  const cur = o.captionLayout;
+  const x = round(pt2mm(o.bbox[0]), 1), w = cur ? round(pt2mm(cur.width), 1) : round(pt2mm(boxW(o.bbox)), 1);
+  const justified = cur ? cur.justify : o.lines.length > 2 && o.lines.slice(0, -1).every((l) => Math.abs(l.w - o.lines[0].w) < 0.02 * o.lines[0].w);
+  return `<h3>Figure legend</h3>
+    <p class="small muted">Rewraps the legend; its font and size stay as they are. Saved as a decision (Checklist → Accepted) and reapplied when you drop a new PDF.</p>
+    <div class="row" style="margin:8px 0"><button class="btn small" id="capMatch" data-x="${span.x}" data-w="${span.width}">Match figure width (${span.width} mm)</button></div>
+    <div class="row"><label class="field inline">Left <input type="number" id="capX" step="0.5" value="${x}" style="width:70px"> mm</label>
+    <label class="field inline">Width <input type="number" id="capW" step="0.5" min="20" value="${w}" style="width:70px"> mm</label></div>
+    <div class="row" style="margin-top:6px"><label class="field inline"><input type="radio" name="capAlign" value="left" ${justified ? "" : "checked"}> Left-aligned</label>
+    <label class="field inline"><input type="radio" name="capAlign" value="justify" ${justified ? "checked" : ""}> Justified</label></div>
+    <h3>Text</h3>
+    <div class="row cap-tools"><button class="btn small" data-capcmd="bold" title="Bold"><b>B</b></button><button class="btn small" data-capcmd="italic" title="Italic"><i>I</i></button><button class="btn small" data-capcmd="superscript" title="Superscript">x<sup>2</sup></button><button class="btn small" data-capcmd="subscript" title="Subscript">x<sub>2</sub></button><span class="small muted">select text, then click</span></div>
+    <div id="capText" class="cap-edit" contenteditable="true" spellcheck="true">${captionRuns(o).map(runHTML).join("")}</div>
+    <div class="row" style="margin-top:8px"><button class="btn small ok" id="capApply">Apply to legend</button></div>`;
+}
+
 function tabInspector(f) {
   if (!f) return noFig;
   const sel = state.sel;
-  if (!sel || sel.kind === "objects" || sel.kind === "changes") return `<p class="muted">Click any text, graph, line or picture in the figure to see its details and change it. Manual changes are listed under Checklist → Accepted and can be undone there.</p>${reviewList(f)}`;
+  const cap = f.objects.find((x) => x.caption);
+  const capLink = cap ? `<p><button class="btn small" data-select="${cap.id}">Edit figure legend</button> <span class="small muted">width, justified, text</span></p>` : "";
+  if (!sel || sel.kind === "objects" || sel.kind === "changes") return `<p class="muted">Click any text, graph, line or picture in the figure to see its details and change it. Manual changes are listed under Checklist → Accepted and can be undone there.</p>${capLink}${reviewList(f)}`;
   if (sel.kind === "graph") {
     const g = f.graphs.find((x) => x.id === sel.id);
     if (!g) return `<p class="muted">Graph no longer exists.</p>`;
@@ -536,6 +606,7 @@ function tabInspector(f) {
   }
   const o = f.objects.find((x) => x.id === sel.id);
   if (!o) return `<p class="muted">Object no longer exists.</p>`;
+  if (o.type === "text" && o.caption) return legendEditor(f, o);
   if (o.type === "text") {
     const r = o.lines[0].runs[0];
     return `<h3>Text</h3>
@@ -721,8 +792,9 @@ function diffDetail(op) {
 function tabExport(f) {
   const p = state.project;
   return `<h3>Current figure</h3>${f ? `<p class="small">${esc(f.name)} · ${mm(f.page.w)} × ${mm(f.page.h)} mm</p>
-    <div class="row"><button class="btn download" data-exp="svg">SVG</button><button class="btn download" data-exp="pdf">PDF</button><button class="btn small download" data-exp="panels">Per-panel SVG + PDF (.zip)</button></div>` : noFig}
-    <h3>All figures</h3><div class="row"><button class="btn download" id="exportAll2" ${p.figures.length ? "" : "disabled"}>SVG + PDF + report (.zip)</button></div>
+    <div class="row"><button class="btn download" data-exp="svg">SVG</button><button class="btn download" data-exp="pdf">PDF</button><button class="btn download" data-exp="pptx">PowerPoint</button><button class="btn small download" data-exp="panels">Per-panel SVG + PDF (.zip)</button></div>` : noFig}
+    <h3>All figures</h3><div class="row"><button class="btn download" id="exportAll2" ${p.figures.length ? "" : "disabled"}>SVG + PDF + report (.zip)</button><button class="btn download" id="exportPptxAll" ${p.figures.length ? "" : "disabled"}>PowerPoint, one slide per figure</button></div>
+    <p class="tiny muted">PowerPoint: each figure at its true size as a vector picture (with a 300 ppi fallback). To edit it in PowerPoint, right-click → Convert to Shape.</p>
     <label class="field inline" style="margin-top:8px">SVG font names <select id="svgFontNaming"><option value="css" ${state.svgFontNaming === "css" ? "selected" : ""}>CSS (Arial + weight)</option><option value="postscript" ${state.svgFontNaming === "postscript" ? "selected" : ""}>PostScript (ArialMT, Arial-BoldMT)</option></select></label>
     <p class="tiny muted">SVG: real text, named groups (Panel A / Graph 1 / Axis labels…) as Illustrator layers, size in mm. PDF: fonts embedded and subset, text editable. ${state.fontNames.length ? "PDF fonts: " + esc(state.fontNames.join(", ")) : "Load Arial font files in the sidebar so the PDF embeds Arial rather than a Helvetica clone."}</p>
     <h3>Report</h3><div class="row"><button class="btn" id="reportHtml" ${p.figures.length ? "" : "disabled"}>Open HTML report</button><button class="btn" id="reportMd" ${p.figures.length ? "" : "disabled"}>Markdown</button></div>
@@ -885,6 +957,10 @@ function bindGlobal() {
     renderTab();
   });
 
+  // Legend editor buttons must not take the focus, or the text selection they act on is lost.
+  document.addEventListener("mousedown", (e) => {
+    if (e.target.closest("[data-capcmd]")) e.preventDefault();
+  });
   $("#previewBar").addEventListener("click", (e) => {
     const b = e.target.closest("button");
     const pv = state.preview;
@@ -1008,6 +1084,24 @@ async function onTabClick(e) {
     return manual(targets.map((target) => ({ op: "set_color", id: state.sel.id, target, color: $("#pColorV").value })), "Colour set manually");
   }
   if (t.id === "tSetText") return manual({ op: "set_text", id: state.sel.id, text: $("#tText").value.replace(/\\n/g, "\n") });
+  if (data("capcmd")) {
+    document.execCommand(data("capcmd"));
+    return;
+  }
+  if (t.id === "capMatch") {
+    $("#capX").value = t.dataset.x;
+    $("#capW").value = t.dataset.w;
+    return;
+  }
+  if (t.id === "capApply") {
+    const o = f.objects.find((x) => x.id === state.sel.id);
+    const runs = editorRuns($("#capText"));
+    const before = JSON.stringify(captionRuns(o).map((r) => [r.text, !!r.bold, !!r.italic, r.shift || null]));
+    const after = JSON.stringify(runs.map((r) => [r.text, !!r.bold, !!r.italic, r.shift || null]));
+    const op = { op: "set_caption", id: o.id, x: parseFloat($("#capX").value), width: parseFloat($("#capW").value), justify: document.querySelector('input[name="capAlign"]:checked')?.value === "justify" };
+    if (before !== after) op.runs = runs;
+    return manual(op, "Figure legend edited");
+  }
   if (t.id === "tStyle") return manual({ op: "set_style", id: state.sel.id, size: parseFloat($("#tSize").value), bold: $("#tBold").checked, italic: $("#tItalic").checked });
   if (t.id === "gRename") return manual({ op: "rename_group", id: state.sel.id, name: $("#gName").value });
   if (data("gsize")) return manual({ op: "assign_graph_size", graph: state.sel.id, size: data("gsize") });
@@ -1060,6 +1154,7 @@ async function onTabClick(e) {
   }
   // Export.
   if (data("exp")) return exportCurrent(data("exp"));
+  if (t.id === "exportPptxAll") return busy("Building PowerPoint…", () => exportPptx(p.figureOrder.map((id) => p.figures.find((x) => x.id === id)).filter(Boolean), `${safeName(p.name)}.pptx`));
   if (t.id === "exportAll2") return exportAll();
   if (t.id === "reportHtml") {
     const w = inViewer ? null : window.open();
@@ -1124,6 +1219,12 @@ function exportFigureFiles(f, zip, folder = "") {
   return fallbacks;
 }
 
+async function exportPptx(figs, name) {
+  const templateBytes = new Uint8Array(await (await fetch("presets/Harmonize_template_175mm.pptx")).arrayBuffer());
+  const bytes = await figuresToPPTX(figs, { templateBytes, fonts: state.fonts, fontNaming: state.svgFontNaming });
+  download(name, bytes, "application/vnd.openxmlformats-officedocument.presentationml.presentation");
+}
+
 async function exportCurrent(kind) {
   const f = fig();
   if (!f) return;
@@ -1134,6 +1235,7 @@ async function exportCurrent(kind) {
       download(`${safeName(f.name)}.pdf`, bytes, "application/pdf");
       if (fallbacks.length) toast(`PDF uses a Helvetica-compatible font for ${fallbacks.join(", ")}. Load the font files for the real family.`, 6000);
     }
+    if (kind === "pptx") await exportPptx([f], `${safeName(f.name)}.pptx`);
     if (kind === "panels") {
       const zip = new JSZip();
       for (const p of f.panels) {

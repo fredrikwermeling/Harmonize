@@ -27,6 +27,7 @@ export const CHECKS = [
   { id: "scitext.notation", area: "Scientific text", label: "Consistent p-value and \"n =\" notation", level: "suggest" },
   { id: "scitext.terminology", area: "Scientific text", label: "Consistent group terminology (e.g. Ctrl vs Control)", level: "suggest" },
   { id: "ideas.template", area: "Ideas (optional)", label: "Try the template's fixed text sizes and line widths", level: "suggest" },
+  { id: "ideas.legend", area: "Ideas (optional)", label: "Figure legend as wide as the figure", level: "suggest" },
   { id: "effects.print", area: "Effects", label: "Shadows, gradients, transparency that may not print", level: "flag" },
 ];
 

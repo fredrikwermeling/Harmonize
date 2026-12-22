@@ -257,7 +257,8 @@ export function acceptOps(project, ops, source = "ai", label = "") {
     }
     for (const fid of targets) {
       const dec = decisionsFor(project, fid);
-      const key = op.op === "set_role" ? `role|${fid}|${op.id}` : `${source}|${fid}|${Date.now().toString(36)}${n}`;
+      // One decision per text role and per legend: a later edit replaces the earlier one.
+      const key = op.op === "set_role" ? `role|${fid}|${op.id}` : op.op === "set_caption" ? `caption|${fid}|${op.id}` : `${source}|${fid}|${Date.now().toString(36)}${n}`;
       dec.accepted = dec.accepted.filter((a) => a.key !== key);
       dec.accepted.push({ key, check: source, message: label || describeOp(op), ops: [{ ...op, figure: fid }], source });
       n++;
@@ -269,6 +270,7 @@ export function acceptOps(project, ops, source = "ai", label = "") {
 export function describeOp(op) {
   switch (op.op) {
     case "set_role": return `Set role of ${op.id} to ${op.role}`;
+    case "set_caption": return `Figure legend: ${op.width} mm wide${op.justify ? ", justified" : ""}${op.runs ? ", text edited" : ""}`;
     case "set_text": return `Set text of ${op.id} to "${op.text}"`;
     case "set_style": return `Restyle ${op.id}${op.size ? ` to ${op.size} pt` : ""}${op.family ? ` ${op.family}` : ""}${op.bold !== undefined ? (op.bold ? " bold" : " regular") : ""}${op.italic !== undefined ? (op.italic ? " italic" : " roman") : ""}`;
     case "set_italic": return `Set "${op.substring}" ${op.italic ? "italic" : "roman"} in ${op.id}`;

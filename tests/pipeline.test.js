@@ -376,3 +376,44 @@ test("the figure legend under the panels belongs to no panel", () => {
   assert.equal(isCaption(fig, t("Time (days)", [40, 250, 90, 258])), false, "an axis title is not a caption");
   assert.equal(isCaption(fig, t("Figure 1", [40, 250, 90, 258])), false, "a narrow label is not a caption");
 });
+
+test("figure legend: rewrap to a width, justified, keeping bold and superscripts", async () => {
+  const { captionRuns, layoutCaption } = await import("../js/caption.js");
+  const base = { family: "Arial", bold: false, italic: false, size: 7, color: "#000000", alpha: 1, shift: null };
+  const words = "Neutrophil elastase PET tracks joint inflammation in KRN T cell transfer arthritis and more words to wrap".split(" ");
+  const t = { type: "text", angle: 0, anchor: "start", lines: [
+    { x: 10, y: 100, w: 0, runs: [{ ...base, bold: true, text: "Figure 1." }, { ...base, text: " " + words.slice(0, 6).join(" ") }] },
+    { x: 10, y: 109, w: 0, runs: [{ ...base, text: words.slice(6).join(" ") + " [" }, { ...base, size: 4.7, shift: "super", text: "11" }, { ...base, text: "C]NES" }] },
+  ] };
+  const runs = captionRuns(t);
+  assert.ok(runs.some((r) => r.bold && r.text === "Figure 1."));
+  layoutCaption(t, runs, { x: 20, width: 150, justify: true });
+  assert.ok(t.lines.length >= 2);
+  assert.ok(t.lines.every((l) => l.x === 20));
+  assert.ok(Math.abs(t.lines[1].y - t.lines[0].y - 9) < 0.01, "line spacing kept");
+  for (const l of t.lines.slice(0, -1)) assert.ok(l.ws > 0 && Math.abs(l.w - 150) < 0.5, "justified lines fill the width");
+  assert.ok(!t.lines.at(-1).ws, "last line ragged");
+  assert.equal(t.lines.map((l) => l.runs.map((r) => r.text).join("")).join(" ").replace(/\s+/g, " "), runs.map((r) => r.text).join("").replace(/\s+/g, " "), "no text lost");
+  assert.ok(t.lines.flatMap((l) => l.runs).some((r) => r.shift === "super" && r.text === "11"));
+  assert.ok(t.bbox[2] <= 170.5 && t.bbox[0] >= 19.5);
+});
+
+test("PowerPoint export: one slide per figure with SVG and PNG", async () => {
+  const { figuresToPPTX } = await import("../js/export-pptx.js");
+  const JSZip = (await import("jszip")).default;
+  const p = project("fig2_journal.pdf", "fig3_schematic.pdf");
+  const bytes = await figuresToPPTX(p.figures, { templateBytes: fs.readFileSync(new URL("../presets/Harmonize_template_175mm.pptx", import.meta.url)) });
+  const z = await JSZip.loadAsync(bytes);
+  const pres = await z.file("ppt/presentation.xml").async("string");
+  assert.equal((pres.match(/<p:sldId /g) || []).length, 2);
+  for (const n of [1, 2]) {
+    assert.ok(z.file(`ppt/slides/slide${n}.xml`) && z.file(`ppt/media/harmonize${n}.png`) && z.file(`ppt/media/harmonize${n}.svg`));
+    const slide = await z.file(`ppt/slides/slide${n}.xml`).async("string");
+    const f = p.figures[n - 1];
+    assert.match(slide, new RegExp(`cx="${Math.round(f.page.w * 12700)}" cy="${Math.round(f.page.h * 12700)}"`), "true size");
+  }
+  assert.ok(!z.file("ppt/notesSlides/notesSlide1.xml"), "template sample slide removed");
+  const types = await z.file("[Content_Types].xml").async("string");
+  assert.match(types, /Extension="svg"/);
+  assert.ok(!/notesSlide1/.test(types));
+});

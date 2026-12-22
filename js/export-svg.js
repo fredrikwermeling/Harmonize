@@ -74,7 +74,7 @@ function textSVG(t, opts) {
       const body = esc(r.text);
       return a.length ? `<tspan ${a.join(" ")}>${body}</tspan>` : body;
     }).join("");
-    return `<tspan x="${n(lx)}" y="${n(ly)}">${runs}</tspan>`;
+    return `<tspan x="${n(lx)}" y="${n(ly)}"${l.ws ? ` word-spacing="${n(l.ws)}"` : ""}>${runs}</tspan>`;
   });
   const name = t.name ? ` data-name="${esc(t.name)}"` : "";
   return `<text${name} ${attrs.join(" ")} xml:space="preserve">${lines.join("")}</text>`;

@@ -6,6 +6,7 @@ import { textBBox, nodeText } from "./text-merge.js";
 import { setAnchor, maxSize } from "./detect.js";
 import { refreshBBox, contentBBox } from "./figure.js";
 import { SYMBOL_FONT } from "./fonts.js";
+import { captionRuns, layoutCaption } from "./caption.js";
 
 // Where a text keeps its position when its size changes.
 const ROLE_ANCHOR = {
@@ -374,6 +375,17 @@ export function applyOp(fig, op, template) {
       obj.lines.forEach((l) => (l.w = measureLine(l)));
       obj.bbox = textBBox(obj);
       return `Text "${before}" → "${op.text}".`;
+    }
+    case "set_caption": {
+      // Rewrap the figure legend: optional new text (runs with bold/italic/shift), left edge and width in mm, justify.
+      const base = obj.lines.flatMap((l) => l.runs).find((r) => !r.shift) || obj.lines[0].runs[0];
+      const sup = obj.lines.flatMap((l) => l.runs).find((r) => r.shift);
+      const supK = sup ? sup.size / base.size : 0.68;
+      const runs = op.runs
+        ? op.runs.map((r) => ({ ...base, text: r.text, bold: !!r.bold, italic: !!r.italic, shift: r.shift || null, size: r.shift ? base.size * supK : base.size }))
+        : captionRuns(obj);
+      layoutCaption(obj, runs, { x: mm2pt(op.x), width: mm2pt(op.width), justify: !!op.justify });
+      return `Figure legend set to ${op.width} mm${op.justify ? ", justified" : ""}${op.runs ? ", text edited" : ""}.`;
     }
     case "set_style": {
       if (op.size) resizeText(obj, op.size);

@@ -13,7 +13,9 @@ Everything runs in the browser. Figures never leave the computer, and there is n
 1. Build figures in PowerPoint, ideally on `presets/Harmonize_template_175mm.pptx` (slide = final width, Arial 7 pt default), one slide per figure.
 2. File → Save As → PDF. Drop the PDF into the app. Drop the PPTX too if you want its shape and group names as layers.
 3. Review the **Checklist**. Nothing changes until you accept: **Preview** shows each suggestion before/after with the changed parts outlined (Zoom to change, Ctrl/⌘ + scroll to zoom). Flags are for you to fix at the source. Optional ideas (e.g. the template's fixed sizes) are never part of "Accept all".
-4. **Export** SVG (named layers for Illustrator) and PDF (embedded fonts, editable text), per figure, per panel or all at once, with a report.
+4. **Export** SVG (named layers for Illustrator), PDF (embedded fonts, editable text) or PowerPoint (one slide per figure at true size; right-click → Convert to Shape to edit), per figure, per panel or all at once, with a report.
+
+The figure legend under the panels can be rewrapped to the figure's width, left-aligned or justified, and its text edited (bold, italic, super/subscript): Inspector → Edit figure legend.
 5. **Save project** stores the template, color mapping, role overrides and accepted or rejected decisions. After editing in PowerPoint, re-export the PDF, open the project and drop the PDF again: every decision is reapplied.
 
 For the PDF to embed real Arial, load the font files once (sidebar → PDF fonts, e.g. `/System/Library/Fonts/Supplemental/Arial*.ttf` on macOS). They are kept in the browser's IndexedDB. Without them, a metric-compatible Helvetica clone (Nimbus Sans) is embedded.
@@ -24,7 +26,7 @@ Plain PDF or SVG from other sources (matplotlib, Plotly, the lab's apps) is acce
 
 ```sh
 npm install          # mupdf + jszip, for the tests only (the browser loads them from jsDelivr)
-npm test             # node --test, 24 tests on synthetic fixtures
+npm test             # node --test, 26 tests on synthetic fixtures
 npm run serve        # http://127.0.0.1:8080 (no-cache dev server)
 ```
 

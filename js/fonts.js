@@ -46,7 +46,9 @@ export function measureRun(run) {
 }
 
 export function measureLine(line) {
-  return line.runs.reduce((s, r) => s + measureRun(r), 0);
+  // ws: extra space after each space character (justified legend lines).
+  const spaces = line.ws ? line.runs.reduce((n, r) => n + (r.text.match(/ /g) || []).length, 0) : 0;
+  return line.runs.reduce((s, r) => s + measureRun(r), 0) + (line.ws || 0) * spaces;
 }
 
 // Font registry: user-supplied font files (e.g. Arial.ttf from the system) used
