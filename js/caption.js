@@ -137,9 +137,11 @@ export function layoutCaption(t, runs, { x, width, justify }) {
     const n = L.items.reduce((t, k) => t + (k.space ? 1 : k.pieces.reduce((u, q) => u + (q.text.match(/ /g) || []).length, 0)), 0);
     return n ? (width - L.natural) / n : 0;
   }));
-  const badness = (ls) => (runt(ls) ? 1e3 : 0) + looseness(ls);
+  // A paragraph's last line with only a scrap of text ("test (F).") looks unfinished too, if milder.
+  const short = (ls) => ls.some((L, i) => L.last && i > 0 && !ls[i - 1].last && L.natural < 0.15 * width);
+  const badness = (ls) => (runt(ls) ? 1e3 : 0) + (short(ls) ? 50 : 0) + looseness(ls);
   let lines = wrap(width);
-  if (justify || runt(lines)) {
+  if (justify || runt(lines) || short(lines)) {
     for (let k = 1; k <= 8; k++) {
       const alt = wrap(width * (1 - 0.005 * k));
       if (badness(alt) < badness(lines) - 0.05) lines = alt;

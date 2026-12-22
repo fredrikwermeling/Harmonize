@@ -113,8 +113,16 @@ export function checkLegendWidth(fig) {
   if (!objs.length) return [];
   const x0 = Math.min(...objs.map((o) => o.bbox[0])), x1 = Math.max(...objs.map((o) => o.bbox[2]));
   const cw = cap.captionLayout ? cap.captionLayout.width : boxW(cap.bbox);
-  if (Math.abs(cap.bbox[0] - x0) < mm2pt(1) && Math.abs(cw - (x1 - x0)) < mm2pt(1.5)) return [];
   const justify = cap.captionLayout ? cap.captionLayout.justify : cap.lines.length > 2 && cap.lines.slice(0, -1).every((l) => Math.abs(l.w - cap.lines[0].w) < 0.02 * cap.lines[0].w);
+  if (Math.abs(cap.bbox[0] - x0) < mm2pt(1) && Math.abs(cw - (x1 - x0)) < mm2pt(1.5)) {
+    // Right width, but the legend as imported ends on a scrap of a line: rewrapping can fill it out.
+    const last = cap.lines.at(-1);
+    if (cap.captionLayout || cap.lines.length < 3 || last.w >= 0.15 * cw) return [];
+    const scrap = last.runs.map((r) => r.text).join("").trim();
+    return [finding(fig, "ideas.legend", `${fig.name} (optional idea): the figure legend's last line holds only “${scrap}”. Rewrap the legend so the last line has more text? Its width and text size stay; preview to compare.`, {
+      subject: "legend", ops: [{ op: "set_caption", figure: fig.id, id: cap.id, x: round(pt2mm(cap.bbox[0]), 2), width: round(pt2mm(cw), 2), justify }],
+    })];
+  }
   return [finding(fig, "ideas.legend", `${fig.name} (optional idea): the figure legend is ${fmm(cw)} mm wide and the figure ${fmm(x1 - x0)} mm. Rewrap the legend to the figure's width${justify ? " (justified, as now)" : ""}? Its text size stays; to edit the text or alignment, click the legend.`, {
     subject: "legend", ops: [{ op: "set_caption", figure: fig.id, id: cap.id, x: round(pt2mm(x0), 2), width: round(pt2mm(x1 - x0), 2), justify }],
   })];

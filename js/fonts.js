@@ -42,7 +42,7 @@ export function charAdvance(ch, bold = false, italic = false) {
 export function measureRun(run) {
   let w = 0;
   for (const ch of run.text) w += charAdvance(ch, run.bold, run.italic);
-  return w * run.size * (run.shift ? 0.7 : 1);
+  return w * run.size; // shifted runs (super/subscripts) already carry their own, smaller size
 }
 
 export function measureLine(line) {

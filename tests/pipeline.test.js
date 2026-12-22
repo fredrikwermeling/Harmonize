@@ -480,3 +480,9 @@ test("bar outlines standing on the axis are not ticks (open ∩ or closed)", asy
   assert.ok(segs.filter((s) => s.obj === "bar").every((s) => s.closed), "bar sides marked as a shape");
   assert.ok(segs.filter((s) => s.obj === "tick").every((s) => !s.closed), "a lone tick stays a tick");
 });
+
+test("a superscript is measured at its own size, as it is drawn", async () => {
+  const { measureRun } = await import("../js/fonts.js");
+  const r = { text: "b", size: 6.72, family: "Arial" };
+  assert.equal(measureRun({ ...r, shift: "super" }), measureRun(r));
+});
