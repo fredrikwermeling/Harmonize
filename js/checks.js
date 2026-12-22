@@ -106,13 +106,18 @@ export function checkPanelBalance(fig) {
 }
 
 // Optional idea: a figure legend that is narrower or wider than the figure above it can be rewrapped to match.
-export function checkLegendWidth(fig) {
+export function checkLegendWidth(fig, tpl) {
   const cap = texts(fig).find((t) => t.caption);
   if (!cap) return [];
   const objs = fig.objects.filter((o) => !o.caption && o.bbox);
   if (!objs.length) return [];
   const x0 = Math.min(...objs.map((o) => o.bbox[0])), x1 = Math.max(...objs.map((o) => o.bbox[2]));
   const cw = cap.captionLayout ? cap.captionLayout.width : boxW(cap.bbox);
+  // A legend that already fills a journal column width stays: narrowing it to panels that are narrower than the
+  // column only adds lines and leaves white space at the right.
+  const pageW = pt2mm(fig.page.w);
+  const column = tpl && allowedWidths(tpl).some((v) => Math.abs(v - pageW) <= tpl.widthTolerance);
+  if (column && cw > x1 - x0 && Math.abs(pt2mm(cw) - pageW) < 2.5) return [];
   const justify = cap.captionLayout ? cap.captionLayout.justify : cap.lines.length > 2 && cap.lines.slice(0, -1).every((l) => Math.abs(l.w - cap.lines[0].w) < 0.02 * cap.lines[0].w);
   if (Math.abs(cap.bbox[0] - x0) < mm2pt(1) && Math.abs(cw - (x1 - x0)) < mm2pt(1.5)) {
     // Right width, but the legend as imported ends on a scrap of a line: rewrapping can fill it out.
