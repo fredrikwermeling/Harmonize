@@ -115,9 +115,7 @@ export function checkLegendWidth(fig, tpl) {
   const cw = cap.captionLayout ? cap.captionLayout.width : boxW(cap.bbox);
   // A legend that already fills a journal column width stays: narrowing it to panels that are narrower than the
   // column only adds lines and leaves white space at the right.
-  const pageW = pt2mm(fig.page.w);
-  const column = tpl && allowedWidths(tpl).some((v) => Math.abs(v - pageW) <= tpl.widthTolerance);
-  if (column && cw > x1 - x0 && Math.abs(pt2mm(cw) - pageW) < 2.5) return [];
+  if (cw > x1 - x0 + mm2pt(1.5)) return [];
   const justify = cap.captionLayout ? cap.captionLayout.justify : cap.lines.length > 2 && cap.lines.slice(0, -1).every((l) => Math.abs(l.w - cap.lines[0].w) < 0.02 * cap.lines[0].w);
   if (Math.abs(cap.bbox[0] - x0) < mm2pt(1) && Math.abs(cw - (x1 - x0)) < mm2pt(1.5)) {
     // Right width, but the legend as imported ends on a scrap of a line: rewrapping can fill it out.
@@ -508,7 +506,7 @@ export function checkTicks(fig, tpl) {
   if (!gs.length) return out;
   const info = gs.map((g) => {
     const ticks = [...g.ticks.x, ...g.ticks.y];
-    const lens = ticks.map((t) => t.len);
+    const lens = ticks.filter((t) => !t.minor).map((t) => t.len);
     return { g, len: g.ticks.length, spread: Math.max(...lens) - Math.min(...lens), dirs: new Set(ticks.map((t) => (t.out ? "out" : "in"))) };
   });
   const tplLen = mm2pt(tpl.tick.lengthMM);
@@ -523,8 +521,9 @@ export function checkTicks(fig, tpl) {
   for (const x of info) {
     const dir = [...x.dirs].join("/");
     if (near(x.len, wantLen) && x.dirs.size === 1 && x.dirs.has(wantDir) && x.spread < mm2pt(0.3)) continue;
-    const why = usable ? `the other graphs use ${wantMM} mm ${wantDir}` : `template is ${wantMM} mm ${wantDir}`;
-    out.push(finding(fig, "lines.ticks", `${x.g.name}: ticks ${fmm(x.len)} mm ${dir}; ${why}. Match?`, {
+    const why = !usable ? `template is ${wantMM} mm ${wantDir}` : info.length > 1 ? `the other graphs use ${wantMM} mm ${wantDir}` : `make them all ${wantMM} mm ${wantDir}`;
+    const what = x.spread >= mm2pt(0.3) && near(x.len, wantLen) ? `ticks vary in length (${fmm(Math.min(...[...x.g.ticks.x, ...x.g.ticks.y].filter((t) => !t.minor).map((t) => t.len)))}–${fmm(Math.max(...[...x.g.ticks.x, ...x.g.ticks.y].filter((t) => !t.minor).map((t) => t.len)))} mm)` : `ticks ${fmm(x.len)} mm ${dir}`;
+    out.push(finding(fig, "lines.ticks", `${x.g.name}: ${what}; ${why}. Match?`, {
       subject: x.g.id, panel: x.g.panel, ops: [{ op: "set_ticks", figure: fig.id, graph: x.g.id, length: wantMM, direction: wantDir }],
       autoMessage: `${x.g.name}: ticks set to ${wantMM} mm ${wantDir} (were ${fmm(x.len)} mm ${dir}).`,
     }));

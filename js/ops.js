@@ -257,7 +257,10 @@ export function resizeGraph(fig, g, wMM, hMM) {
 // Rebuild tick marks with a given length (pt) and direction.
 export function setTicks(fig, g, lenPt, dir) {
   let changed = 0, skipped = 0;
+  const major = lenPt;
   const apply = (t, axis) => {
+    // Minor ticks keep their proportion to the major ones.
+    const lenPt = t.minor && g.ticks.length ? major * (t.len / g.ticks.length) : major;
     const o = fig.objects.find((x) => x.id === t.obj);
     if (!o || !t.standalone) return skipped++;
     const sign = dir === "out" ? 1 : -1;

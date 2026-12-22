@@ -136,14 +136,20 @@ export function detectGraphs(fig, texts) {
     xTicks.forEach((t) => usedSeg.add(t));
     const outY = yTicks.filter((t) => t.x1 < c.v.x1 - 0.2).length;
     const outX = xTicks.filter((t) => t.y2 > c.h.y1 + 0.2).length;
-    const tickLens = [...yTicks, ...xTicks].map((t) => t.len);
+    // Minor ticks (log axes): on one axis, ticks clearly shorter than its longest ones. The tick length is the major one.
+    const minorOf = (ticks) => {
+      const max = Math.max(0, ...ticks.map((t) => t.len));
+      return new Set(ticks.filter((t) => t.len < 0.75 * max && ticks.some((u) => u.len >= 0.95 * max)).map((t) => t));
+    };
+    const minorX = minorOf(xTicks), minorY = minorOf(yTicks);
+    const tickLens = [...yTicks.filter((t) => !minorY.has(t)), ...xTicks.filter((t) => !minorX.has(t))].map((t) => t.len);
     graphs.push({
       axisBox: box,
       xAxis: { obj: c.h.obj, cmd: c.h.cmd, y: c.h.y1, x0: c.h.x1, x1: c.h.x2, width: c.h.width },
       yAxis: { obj: c.v.obj, cmd: c.v.cmd, x: c.v.x1, y0: c.v.y1, y1: c.v.y2, width: c.v.width },
       ticks: {
-        x: xTicks.map((t) => ({ obj: t.obj, cmd: t.cmd, kind: t.kind, standalone: t.standalone, at: t.x1, out: t.y2 > c.h.y1 + 0.2, len: t.len })),
-        y: yTicks.map((t) => ({ obj: t.obj, cmd: t.cmd, kind: t.kind, standalone: t.standalone, at: t.y1, out: t.x1 < c.v.x1 - 0.2, len: t.len })),
+        x: xTicks.map((t) => ({ obj: t.obj, cmd: t.cmd, kind: t.kind, standalone: t.standalone, at: t.x1, out: t.y2 > c.h.y1 + 0.2, len: t.len, ...(minorX.has(t) ? { minor: true } : {}) })),
+        y: yTicks.map((t) => ({ obj: t.obj, cmd: t.cmd, kind: t.kind, standalone: t.standalone, at: t.y1, out: t.x1 < c.v.x1 - 0.2, len: t.len, ...(minorY.has(t) ? { minor: true } : {}) })),
         length: tickLens.length ? median(tickLens) : 0,
         dir: outX + outY >= (xTicks.length + yTicks.length) / 2 ? "out" : "in",
       },

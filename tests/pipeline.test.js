@@ -486,3 +486,28 @@ test("a superscript is measured at its own size, as it is drawn", async () => {
   const r = { text: "b", size: 6.72, family: "Arial" };
   assert.equal(measureRun({ ...r, shift: "super" }), measureRun(r));
 });
+
+test("short minor ticks on a log axis are not counted as uneven ticks", async () => {
+  const { detectGraphs } = await import("../js/detect.js");
+  const stroke = { color: "#000000", width: 1, alpha: 1 };
+  const line = (id, x1, y1, x2, y2) => ({ id, type: "path", stroke, d: [["M", x1, y1], ["L", x2, y2]], bbox: [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)] });
+  const objs = [line("y", 50, 10, 50, 110), line("x", 50, 110, 150, 110)];
+  for (let i = 0; i <= 4; i++) objs.push(line("M" + i, 45, 110 - i * 25, 50, 110 - i * 25));
+  for (let i = 0; i < 4; i++) for (const k of [8, 15]) objs.push(line(`m${i}_${k}`, 47.5, 110 - i * 25 - k, 50, 110 - i * 25 - k));
+  for (let i = 0; i <= 4; i++) objs.push(line("X" + i, 50 + i * 25, 110, 50 + i * 25, 115));
+  const fig = { objects: objs, page: { w: 200, h: 200 } };
+  const [g] = detectGraphs(fig, []).graphs;
+  assert.ok(Math.abs(g.ticks.length - 5) < 0.01, "tick length is the major length");
+  assert.equal(g.ticks.y.filter((t) => t.minor).length, 8);
+});
+
+test("accepting a suggestion that came back with new changes is not ignored", async () => {
+  const { newProject, acceptFinding, decisionsFor } = await import("../js/process.js");
+  const p = newProject();
+  const f1 = { figure: "f", key: "typography.role_size|f|size", check: "typography.role_size", message: "a", ops: [{ op: "set_style", id: "t1", size: 7 }] };
+  acceptFinding(p, f1);
+  acceptFinding(p, f1); // the same again: stored once
+  acceptFinding(p, { ...f1, ops: [{ op: "set_style", id: "t2", size: 7 }] });
+  const keys = decisionsFor(p, "f").accepted.map((a) => a.key);
+  assert.deepEqual(keys, ["typography.role_size|f|size", "typography.role_size|f|size#2"]);
+});

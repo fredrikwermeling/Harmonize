@@ -231,7 +231,12 @@ export function removeFigure(project, figId) {
 export function acceptFinding(project, finding) {
   const dec = decisionsFor(project, finding.figure);
   dec.rejected = dec.rejected.filter((r) => r.key !== finding.key);
-  if (!dec.accepted.some((a) => a.key === finding.key)) dec.accepted.push({ key: finding.key, check: finding.check, message: finding.message.replace(/\s*(Resize|Fix|Change|Move|Align|Raise|Italicize|Equalize[^?]*|Use [^?]*)\?.*$/, ""), ops: finding.ops, source: "suggestion" });
+  // The same suggestion can come back with new changes after an earlier one was accepted (e.g. other texts
+  // now differ): keep both, or the second Accept would do nothing.
+  const same = dec.accepted.filter((a) => a.key === finding.key || a.key.startsWith(finding.key + "#"));
+  if (same.some((a) => JSON.stringify(a.ops) === JSON.stringify(finding.ops))) return;
+  const key = same.length ? `${finding.key}#${same.length + 1}` : finding.key;
+  dec.accepted.push({ key, check: finding.check, message: finding.message.replace(/\s*(Resize|Fix|Change|Move|Align|Raise|Italicize|Equalize[^?]*|Use [^?]*)\?.*$/, ""), ops: finding.ops, source: "suggestion" });
 }
 
 // The figure as it would look with these findings accepted (nothing is stored).
