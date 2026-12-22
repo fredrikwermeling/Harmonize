@@ -4,7 +4,7 @@ import { importDocument, nodeText } from "./figure.js";
 import { newProject, addFigures, processProject, previewFindings, acceptFinding, rejectFinding, undoDecision, acceptOps, serializeProject, loadProjectFile, missingSources, attachPptx, removeFigure, decisionsFor, describeOp } from "./process.js";
 import { figureToSVG } from "./export-svg.js";
 import { figureToPDF } from "./export-pdf.js";
-import { figuresToPPTX } from "./export-pptx.js";
+import { figuresToPPTX, figureToPNG } from "./export-pptx.js";
 import { readPptx } from "./pptx.js";
 import { FontRegistry } from "./fonts.js";
 import { ROLES, ROLE_LABELS, maxSize } from "./detect.js";
@@ -801,7 +801,9 @@ function diffDetail(op) {
 function tabExport(f) {
   const p = state.project;
   return `<h3>Current figure</h3>${f ? `<p class="small">${esc(f.name)} · ${mm(f.page.w)} × ${mm(f.page.h)} mm</p>
-    <div class="row"><button class="btn download" data-exp="svg">SVG</button><button class="btn download" data-exp="pdf">PDF</button><button class="btn download" data-exp="pptx">PowerPoint</button><button class="btn small download" data-exp="panels">Per-panel SVG + PDF</button></div>` : noFig}
+    <div class="row"><button class="btn download" data-exp="svg">SVG</button><button class="btn download" data-exp="pdf">PDF</button><button class="btn download" data-exp="pptx">PowerPoint</button><button class="btn small download" data-exp="panels">Per-panel SVG + PDF</button></div>
+    <h3>For Word</h3><div class="row"><button class="btn" data-exp="copy" title="Copy the figure as a 300 ppi picture; paste it into Word with ⌘V / Ctrl+V">Copy image</button><button class="btn download" data-exp="png">PNG</button></div>
+    <p class="tiny muted">A 300 ppi picture at the figure's true size, for a readable manuscript draft in Word (works in every Word version). Word for Microsoft 365 also takes the SVG (Insert → Pictures), which stays sharp at any zoom. For the journal, use the PDF or SVG.</p>` : noFig}
     <h3>All figures</h3><div class="row"><button class="btn download" id="exportAll2" ${p.figures.length ? "" : "disabled"}>SVG + PDF + report</button><button class="btn download" id="exportPptxAll" ${p.figures.length ? "" : "disabled"}>PowerPoint, one slide per figure</button></div>
     <p class="tiny muted">PowerPoint: each figure at its true size as a vector picture (with a 300 ppi fallback). To edit it in PowerPoint, right-click → Convert to Shape.</p>
     <label class="field inline" style="margin-top:8px">SVG font names <select id="svgFontNaming"><option value="css" ${state.svgFontNaming === "css" ? "selected" : ""}>CSS (Arial + weight)</option><option value="postscript" ${state.svgFontNaming === "postscript" ? "selected" : ""}>PostScript (ArialMT, Arial-BoldMT)</option></select></label>
@@ -1279,6 +1281,18 @@ async function exportPptx(figs, name) {
 async function exportCurrent(kind) {
   const f = fig();
   if (!f) return;
+  if (kind === "copy") {
+    // The clipboard write starts during the click (Safari allows it only then); the picture follows.
+    const png = new Promise((res) => setTimeout(() => res(new Blob([figureToPNG(f, state.fonts)], { type: "image/png" })), 30));
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+      toast("Figure copied. Paste it into Word with ⌘V / Ctrl+V.");
+    } catch {
+      download(`${safeName(f.name)}.png`, await png, "image/png");
+      toast("This browser could not copy a picture, so it was saved as a PNG instead.", 6000);
+    }
+    return;
+  }
   await busy("Exporting…", async () => {
     if (kind === "svg") download(`${safeName(f.name)}.svg`, figureToSVG(f, { fontNaming: state.svgFontNaming }), "image/svg+xml");
     if (kind === "pdf") {
@@ -1287,6 +1301,8 @@ async function exportCurrent(kind) {
       if (fallbacks.length) toast(`PDF uses a Helvetica-compatible font for ${fallbacks.join(", ")}. Load the font files for the real family.`, 6000);
     }
     if (kind === "pptx") await exportPptx([f], `${safeName(f.name)}.pptx`);
+    if (kind === "png") download(`${safeName(f.name)}.png`, figureToPNG(f, state.fonts), "image/png");
+
     if (kind === "panels") {
       const files = [];
       for (const p of f.panels) {

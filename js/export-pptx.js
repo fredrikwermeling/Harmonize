@@ -11,12 +11,15 @@ const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships
 const SLIDE_CT = "application/vnd.openxmlformats-officedocument.presentationml.slide+xml";
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-function pngOf(fig, fonts, ppi = 300) {
+// A PNG of the figure; its resolution is stored in the file, so Word and PowerPoint place it at true size.
+export function figureToPNG(fig, fonts, ppi = 300) {
   const { bytes } = figureToPDF(fig, { fonts });
   const doc = mupdf.Document.openDocument(bytes, "application/pdf");
   const pix = doc.loadPage(0).toPixmap(mupdf.Matrix.scale(ppi / 72, ppi / 72), mupdf.ColorSpace.DeviceRGB, false);
+  pix.setResolution(ppi, ppi);
   return pix.asPNG().slice();
 }
+const pngOf = figureToPNG;
 
 function slideXML(fig, w, h) {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
