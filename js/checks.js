@@ -207,7 +207,7 @@ function templateSizeIdea(fig, tpl) {
   const half = (s, want) => Math.max(tpl.minTextSize, Math.round(((s + want) / 2) * 2) / 2);
   const items = [];
   for (const t of texts(fig)) {
-    if (!t.role || t.needsReview || t.role === "panel_letter") continue;
+    if (!t.role || t.needsReview || t.role === "panel_letter" || t.caption) continue; // the figure legend keeps its size
     const want = tpl.roles[t.role]?.size;
     if (!want) continue;
     const s = maxSize(t);
@@ -273,7 +273,7 @@ function checkRoleSizeTemplate(fig, tpl) {
   const ops = [];
   const byRole = {};
   for (const t of texts(fig)) {
-    if (!t.role || t.needsReview || t.role === "panel_letter") continue;
+    if (!t.role || t.needsReview || t.role === "panel_letter" || t.caption) continue; // the figure legend keeps its size
     const want = tpl.roles[t.role]?.size;
     if (!want) continue;
     const s = maxSize(t);

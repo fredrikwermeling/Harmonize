@@ -190,11 +190,24 @@ function changedBoxes(a, b) {
   const sizeChanged = Math.abs(a.page.w - b.page.w) > 0.5 || Math.abs(a.page.h - b.page.h) > 0.5;
   const union = (f) => ids.reduce((u, id) => { const bb = f.objects.find((o) => o.id === id)?.bbox; return bb ? [Math.min(u[0], bb[0]), Math.min(u[1], bb[1]), Math.max(u[2], bb[2]), Math.max(u[3], bb[3])] : u; }, [Infinity, Infinity, -Infinity, -Infinity]);
   const focus = { before: union(a), after: union(b) };
+  // For many changes: one area per panel (the figure legend counts as its own area), for arrows and outlines.
+  const clusters = (f) => {
+    const m = new Map();
+    for (const id of ids) {
+      const o = f.objects.find((x) => x.id === id);
+      if (!o?.bbox) continue;
+      const k = o.caption ? "caption" : o.panel || "other";
+      const u = m.get(k);
+      m.set(k, u ? [Math.min(u[0], o.bbox[0]), Math.min(u[1], o.bbox[1]), Math.max(u[2], o.bbox[2]), Math.max(u[3], o.bbox[3])] : [...o.bbox]);
+    }
+    return [...m.values()];
+  };
+  const areas = { before: clusters(a), after: clusters(b) };
   if (ids.length > 0.6 * b.objects.length || (sizeChanged && ids.length > 0.3 * b.objects.length)) {
-    return { all: true, count: ids.length, before: [], after: [] };
+    return { all: true, count: ids.length, before: [], after: [], areas };
   }
   // Many small changes (e.g. every text resized) would bury the figure in outlines: compare by flipping instead.
-  if (ids.length > 12) return { all: false, many: true, count: ids.length, before: [], after: [], focus };
+  if (ids.length > 12) return { all: false, many: true, count: ids.length, before: [], after: [], focus, areas };
   const box = (f) => ids.map((id) => f.objects.find((o) => o.id === id)?.bbox).filter(Boolean);
   return { all: false, count: ids.length, before: box(a), after: box(b), focus };
 }
@@ -285,6 +298,7 @@ function zoomTo(box, f) {
 }
 
 function endPreview() {
+  if (state.preview?.zoomBack) state.zoom = state.preview.zoomBack.zoom;
   state.preview = null;
   $("#previewBar").hidden = true;
 }
@@ -301,7 +315,7 @@ function renderPreviewBar() {
   bar.hidden = false;
   bar.innerHTML = `<div class="msg"><b>Preview</b> · ${esc(pv.label)}<br><span class="muted small">${what}</span></div>
     <div class="seg" role="group" aria-label="Preview view"><button data-pv="before" class="${pv.show === "before" ? "on" : ""}">Before</button><button data-pv="after" class="${pv.show === "after" ? "on" : ""}">After</button></div>
-    ${c.focus && isFinite(c.focus.after[0]) ? `<button class="btn small" data-pvzoom="1" title="Zoom in on the part that changes (Ctrl/⌘ + scroll also zooms)">Zoom to change</button>` : ""}<button class="btn small ok" data-pvaccept="1">Accept</button>${pv.keys.length === 1 && !pv.commit ? `<button class="btn small bad" data-pvreject="1">Reject</button>` : ""}<button class="btn small ghost" data-pvclose="1">Close</button>`;
+    ${pv.zoomBack ? `<button class="btn small" data-pvunzoom="1" title="Return to the view you had before zooming">Back to full view</button>` : c.focus && isFinite(c.focus.after[0]) && boxW(c.focus.after) * boxH(c.focus.after) < 0.4 * pv.fig.page.w * pv.fig.page.h ? `<button class="btn small" data-pvzoom="1" title="Zoom in on the part that changes (Ctrl/⌘ + scroll also zooms)">Zoom to change</button>` : ""}<button class="btn small ok" data-pvaccept="1">Accept</button>${pv.keys.length === 1 && !pv.commit ? `<button class="btn small bad" data-pvreject="1">Reject</button>` : ""}<button class="btn small ghost" data-pvclose="1">Close</button>`;
 }
 
 // Accept findings, then outline what changed in the new state.
@@ -359,10 +373,10 @@ function renderCanvas() {
 function previewMarks(pv, shown) {
   const c = pv.changed, side = pv.show === "after" ? "after" : "before";
   if (c[side].length) return c[side];
-  const b = c.many && c.focus?.[side];
-  if (!b || !isFinite(b[0])) return [];
-  // Only a compact area (one graph or panel, roughly): a box across several panels says nothing and covers them.
-  return boxW(b) * boxH(b) < 0.12 * shown.page.w * shown.page.h ? [Object.assign([...b], { area: true })] : [];
+  // Many changes: outline and point at each panel that changes (not one box across several panels,
+  // which says nothing and covers them).
+  const areas = (c.areas?.[side] || []).filter((b) => isFinite(b[0]) && boxW(b) * boxH(b) < 0.5 * shown.page.w * shown.page.h);
+  return areas.length <= 8 ? areas.map((b) => Object.assign([...b], { area: true })) : [];
 }
 
 function marksSVG(f, boxes, k = 1) {
@@ -379,7 +393,7 @@ function marksSVG(f, boxes, k = 1) {
 function pointersSVG(f, boxes, k) {
   if (!boxes.length || boxes.length > 8) return "";
   const u = 1 / k; // one screen pixel in figure pt
-  const len = 34 * u, head = 10 * u, gap = 4 * u;
+  const len = 64 * u, head = 20 * u, gap = 5 * u;
   return boxes.map((b, i) => {
     const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
     // Point at the middle of a side that leaves room for the arrow on the page: the longer side first,
@@ -399,7 +413,7 @@ function pointersSVG(f, boxes, k) {
     // Local frame: arrow points along +x with its tip at the origin.
     const shaft = `M ${-len} 0 L ${-head * 0.8} 0`;
     const tip = `M 0 0 L ${-head} ${-head * 0.55} L ${-head} ${head * 0.55} Z`;
-    return `<g class="pointer" transform="translate(${tx} ${ty}) rotate(${ang})" style="animation-delay:${i * 0.08}s"><g class="bob" style="animation-delay:${i * 0.08}s;--bob:${-8 * u}px"><path class="pshaft halo" d="${shaft}" style="stroke-width:${5.5 * u}"/><path class="pshaft" d="${shaft}" style="stroke-width:${3 * u}"/><path class="phead" d="${tip}" style="stroke-width:${1.5 * u}"/></g></g>`;
+    return `<g class="pointer" transform="translate(${tx} ${ty}) rotate(${ang})" style="animation-delay:${i * 0.08}s"><g class="bob" style="animation-delay:${i * 0.08}s;--bob:${-14 * u}px"><path class="pshaft halo" d="${shaft}" style="stroke-width:${10 * u}"/><path class="pshaft" d="${shaft}" style="stroke-width:${5 * u}"/><path class="phead" d="${tip}" style="stroke-width:${2 * u}"/></g></g>`;
   }).join("");
 }
 
@@ -469,7 +483,7 @@ function findingHTML(x) {
   const ids = x.objects || (x.ops || []).map((o) => o.id || o.target || o.graph).filter(Boolean);
   const previewing = state.preview?.keys.length === 1 && state.preview.keys[0] === x.key;
   const actions = x.status === "pending"
-    ? `${x.ops?.length ? `<button class="btn small${previewing ? " primary" : ""}" data-preview="${esc(x.key)}">${previewing ? "Previewing" : "Preview"}</button>` : ""}<button class="btn small ok" data-accept="${esc(x.key)}">Accept</button><button class="btn small bad" data-reject="${esc(x.key)}">Reject</button>`
+    ? `${x.ops?.length ? `<button class="btn small${previewing ? " primary" : ""}" data-preview="${esc(x.key)}">${previewing ? "Previewing" : "Preview"}</button>${previewing ? `<button class="btn small ghost" data-endpreview="1" title="Close the preview; nothing changes">Cancel</button>` : ""}` : ""}<button class="btn small ok" data-accept="${esc(x.key)}">Accept</button><button class="btn small bad" data-reject="${esc(x.key)}">Reject</button>`
     : x.status === "rejected" ? `<button class="btn small" data-undo="${esc(x.key)}">Undo reject</button>` : "";
   return `<div class="finding ${x.status}${ids.length ? " clickable" : ""}" data-focus="${esc(ids.join(","))}">
     <div class="msg">${esc(x.message)}</div>
@@ -879,7 +893,19 @@ function bindGlobal() {
       pv.show = b.dataset.pv;
       return renderCanvas();
     }
-    if (b.dataset.pvzoom) return zoomTo(pv.show === "after" ? pv.changed.focus.after : pv.changed.focus.before, pv.show === "after" ? pv.fig : fig());
+    if (b.dataset.pvzoom) {
+      const wrap = $("#canvasWrap");
+      pv.zoomBack = { zoom: state.zoom, left: wrap.scrollLeft, top: wrap.scrollTop };
+      return zoomTo(pv.show === "after" ? pv.changed.focus.after : pv.changed.focus.before, pv.show === "after" ? pv.fig : fig());
+    }
+    if (b.dataset.pvunzoom) {
+      const back = pv.zoomBack;
+      pv.zoomBack = null;
+      state.zoom = back.zoom;
+      renderCanvas();
+      $("#canvasWrap").scrollTo(back.left, back.top);
+      return;
+    }
     if (b.dataset.pvclose) {
       endPreview();
       return render();
@@ -923,6 +949,10 @@ async function onTabClick(e) {
   const p = state.project;
   const f = fig();
   const data = (k) => t.closest(`[data-${k}]`)?.dataset[k];
+  if (data("endpreview")) {
+    endPreview();
+    return render();
+  }
   if (data("preview")) return startPreview([findFinding(data("preview"))], findFinding(data("preview")).message);
   if (t.id === "previewAll") {
     const all = f.findings.filter((y) => y.status === "pending" && y.ops?.length && !isIdea(y));
