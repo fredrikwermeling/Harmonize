@@ -739,6 +739,18 @@ function legendEditor(f, o) {
     <div class="row" style="margin-top:8px"><button class="btn small ok" id="capApply">Apply to legend</button></div>`;
 }
 
+// What each text type means, shown under the type in the Inspector.
+const ROLE_HELP = {
+  panel_letter: "The letter that names a panel (A, B, C).",
+  axis_title: "The title along a graph axis, e.g. “Time (days)”.",
+  tick_label: "The numbers or categories at the ticks of an axis.",
+  legend: "Names of groups or conditions, in a legend or under bars.",
+  annotation: "Other text inside a graph: asterisks, n.s., P values, n, gate names and percentages.",
+  graph_title: "A title above a graph.",
+  schematic: "Text in a model, timeline or drawing outside graphs.",
+};
+const ROLE_ARTICLE = (r) => (/^[aeiou]/i.test(ROLE_LABELS[r] || "") ? "an " : "a ") + (ROLE_LABELS[r] || "text").toLowerCase();
+
 function tabInspector(f) {
   if (!f) return noFig;
   const sel = state.sel;
@@ -765,15 +777,18 @@ function tabInspector(f) {
     const r = o.lines[0].runs[0];
     return `<h3>Text</h3>
       <label class="field">Content<span class="row"><input type="text" id="tText" value="${esc(nodeText(o).replace(/\n/g, "\\n"))}" style="flex:1"><button class="btn small" id="tSetText">Set</button></span></label>
-      <label class="field" style="margin-top:8px">Role ${o.needsReview ? '<span class="badc">needs review</span>' : ""}<span class="row"><select id="tRole">${ROLES.map((x) => `<option value="${x}" ${x === o.role ? "selected" : ""}>${ROLE_LABELS[x]}</option>`).join("")}</select>
-      <span class="muted small">confidence ${Math.round((o.roleConfidence || 0) * 100)}%${o.roleOverride ? " · set manually" : ""}</span></span></label>
+      <label class="field" style="margin-top:8px">Type of text<span class="row"><select id="tRole">${ROLES.map((x) => `<option value="${x}" ${x === o.role ? "selected" : ""}>${ROLE_LABELS[x]}</option>`).join("")}</select>
+      <span class="muted small">${o.roleOverride ? "set by you" : `${Math.round((o.roleConfidence || 0) * 100)}% sure`}</span></span></label>
+      <p class="tiny muted">${esc(ROLE_HELP[o.role] || "")} Texts of the same type are kept the same size across your figures.</p>
+      ${o.needsReview ? `<div class="review-note"><b>Please check:</b> Harmonize is not sure this is ${ROLE_ARTICLE(o.role)}. If it is, confirm; if not, pick the right type above. Until then, it is left out of the size suggestions.
+        <div class="row" style="margin-top:6px"><button class="btn small ok" id="tRoleOk">Yes, ${esc(ROLE_LABELS[o.role].toLowerCase())}</button></div></div>` : ""}
       <dl class="kv" style="margin-top:10px"><dt>ID</dt><dd><code>${o.id}</code></dd><dt>Font</dt><dd>${esc(r.family)} ${round(maxSize(o), 2)} pt${r.bold ? " bold" : ""}${r.italic ? " italic" : ""}</dd>
-      <dt>${state.project.template.styleSource === "template" ? "Template" : "Most of your figures"}</dt><dd>${o.role ? (state.project.template.styleSource === "template" ? `${state.project.template.roles[o.role].size} pt` : state.project.context?.styles?.roleSizes?.[o.role] ? `${state.project.context.styles.roleSizes[o.role]} pt` : "varies") : "–"}</dd>
-      <dt>Original</dt><dd>${esc(o.original?.family)} ${o.original?.size} pt (as imported)</dd>
+      <dt>${state.project.template.styleSource === "template" ? "Template size" : "Usual size for this type"}</dt><dd>${o.role ? (state.project.template.styleSource === "template" ? `${state.project.template.roles[o.role].size} pt` : state.project.context?.styles?.roleSizes?.[o.role] ? `${state.project.context.styles.roleSizes[o.role]} pt` : "no common size yet") : "–"}</dd>
+      <dt>As imported</dt><dd>${esc(o.original?.family)} ${o.original?.size} pt</dd>
       ${o.pptx ? `<dt>PowerPoint</dt><dd>${esc(o.pptx.font || "theme font")} ${o.pptx.size ?? "?"} pt · shape “${esc(o.pptx.shape)}”</dd>` : ""}
       <dt>Panel / graph</dt><dd>${esc(o.panel || "–")} / ${esc(f.graphs.find((g) => g.id === o.graph)?.name || "–")}${o.axis ? ` (${o.axis} axis)` : ""}</dd>
-      <dt>Position</dt><dd>${mm(o.bbox[0])}, ${mm(o.bbox[1])} mm · ${o.angle}°</dd></dl>
-      <h3>Style override</h3><div class="row"><label class="field inline">Size <input type="number" id="tSize" step="0.5" min="2" value="${round(maxSize(o), 2)}"></label>
+      <dt>Position</dt><dd>${mm(o.bbox[0])} mm from left, ${mm(o.bbox[1])} mm from top${o.angle ? ` · rotated ${o.angle}°` : ""}</dd></dl>
+      <h3>Change style</h3><div class="row"><label class="field inline">Size <input type="number" id="tSize" step="0.5" min="2" value="${round(maxSize(o), 2)}"></label>
       <label class="field inline"><input type="checkbox" id="tBold" ${r.bold ? "checked" : ""}> Bold</label><label class="field inline"><input type="checkbox" id="tItalic" ${r.italic ? "checked" : ""}> Italic</label>
       <button class="btn small" id="tStyle">Apply</button></div>`;
   }
@@ -1308,6 +1323,7 @@ async function onTabClick(e) {
     const targets = what === "both" ? ["fill", "stroke"] : [what];
     return manual(targets.map((target) => ({ op: "set_color", id: state.sel.id, target, color: $("#pColorV").value })), "Colour set manually");
   }
+  if (t.id === "tRoleOk") return manual({ op: "set_role", id: state.sel.id, role: fig().objects.find((o) => o.id === state.sel.id).role });
   if (t.id === "tSetText") return manual({ op: "set_text", id: state.sel.id, text: $("#tText").value.replace(/\\n/g, "\n") });
   if (data("capcmd")) {
     document.execCommand(data("capcmd"));

@@ -305,3 +305,4 @@ textarea { width: 100%; min-height: 120px; font-family: ui-monospace, SFMono-Reg
 .cap-edit { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; min-height: 120px; max-height: 320px; overflow: auto; font: 12px/1.45 Arial, Helvetica, sans-serif; background: #fff; color: #000; }
 .cap-edit:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .cap-tools { margin-bottom: 6px; }
+.review-note { margin: 6px 0 4px; padding: 8px 10px; border-radius: 8px; font-size: 12px; background: color-mix(in srgb, var(--r-review) 10%, transparent); border: 1px solid color-mix(in srgb, var(--r-review) 40%, transparent); }
