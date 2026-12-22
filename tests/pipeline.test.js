@@ -417,3 +417,18 @@ test("PowerPoint export: one slide per figure with SVG and PNG", async () => {
   assert.match(types, /Extension="svg"/);
   assert.ok(!/notesSlide1/.test(types));
 });
+
+test("an image's transparency (SMask) is kept, not shown as black", async () => {
+  const mupdf = await import("mupdf");
+  const [f] = load("smask_image.pdf");
+  const img = f.objects.find((o) => o.type === "image");
+  const px = new mupdf.Image(img.data).toPixmap();
+  const a = [...px.getPixels()].filter((_, i) => i % 4 === 3);
+  assert.deepEqual(a, [0, 0, 255, 255, 0, 0, 255, 255], "left half transparent, right half opaque");
+  // And in the exported PDF the transparent half shows the white page.
+  const doc = mupdf.Document.openDocument(figureToPDF(f).bytes, "application/pdf");
+  const page = doc.loadPage(0).toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceRGB, false);
+  const p = page.getPixels().slice(), st = page.getStride();
+  assert.equal(p[50 * st + 70 * 3], 255, "transparent part is white");
+  assert.equal(p[50 * st + 130 * 3], 0, "opaque part stays black");
+});

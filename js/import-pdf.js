@@ -52,6 +52,38 @@ function pixmapToPNG(pix) {
   return p.asPNG();
 }
 
+// Apply an image's soft mask (SMask: its transparency, e.g. a PNG with a transparent background) as the
+// alpha channel. MuPDF decodes the colour and the mask separately; without this, transparent areas show
+// whatever colour is stored under them, often black.
+function withMask(pix, maskImage) {
+  let rgb = pix;
+  const n = rgb.getColorSpace()?.getNumberOfComponents?.() ?? 3;
+  if (n !== 3 || rgb.getAlpha()) rgb = rgb.convertToColorSpace(mupdf.ColorSpace.DeviceRGB, false);
+  let m = maskImage.toPixmap();
+  if (m.getColorSpace() && m.getColorSpace().getNumberOfComponents() !== 1) m = m.convertToColorSpace(mupdf.ColorSpace.DeviceGray, false);
+  const w = rgb.getWidth(), h = rgb.getHeight(), mw = m.getWidth(), mh = m.getHeight();
+  // Copy first: getPixels() is a view into WebAssembly memory, which can move when the next pixmap is allocated.
+  const src = rgb.getPixels().slice(), ss = rgb.getStride(), mp = m.getPixels().slice(), ms = m.getStride();
+  // Bytes per mask pixel from the row stride: an alpha-only mask reports 1 component plus alpha but has 1 byte.
+  const mn = Math.max(1, Math.round(ms / mw)), sn = Math.max(3, Math.round(ss / w));
+  const out = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, w, h], true);
+  const dst = out.getPixels(), ds = out.getStride();
+  for (let y = 0; y < h; y++) {
+    const my = Math.min(mh - 1, Math.floor(((y + 0.5) * mh) / h));
+    for (let x = 0; x < w; x++) {
+      const mx = Math.min(mw - 1, Math.floor(((x + 0.5) * mw) / w));
+      const a = mp[my * ms + mx * mn];
+      const si = y * ss + x * sn, di = y * ds + x * 4;
+      // MuPDF pixmaps with alpha hold premultiplied colour.
+      dst[di] = (src[si] * a + 127) / 255;
+      dst[di + 1] = (src[si + 1] * a + 127) / 255;
+      dst[di + 2] = (src[si + 2] * a + 127) / 255;
+      dst[di + 3] = a;
+    }
+  }
+  return out;
+}
+
 // Rasterize a single drawing call into an image node (used for shadings, stencil masks).
 function rasterize(bbox, dpi, draw) {
   const scale = dpi / 72;
@@ -185,6 +217,13 @@ export function extractPage(page) {
       const m = concat(ctm, origin);
       let pix = image.toPixmap();
       const mask = image.getMask();
+      if (mask) {
+        try {
+          pix = withMask(pix, mask);
+        } catch (e) {
+          warnings.add("An image's transparency could not be read; it may show a solid background.");
+        }
+      }
       const effects = [];
       // An image's own transparency (PNG alpha) is kept in the export; it is not a print effect.
       if (mask) effects.push("alpha");
