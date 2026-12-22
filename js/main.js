@@ -801,8 +801,8 @@ function diffDetail(op) {
 function tabExport(f) {
   const p = state.project;
   return `<h3>Current figure</h3>${f ? `<p class="small">${esc(f.name)} · ${mm(f.page.w)} × ${mm(f.page.h)} mm</p>
-    <div class="row"><button class="btn download" data-exp="svg">SVG</button><button class="btn download" data-exp="pdf">PDF</button><button class="btn download" data-exp="pptx">PowerPoint</button><button class="btn small download" data-exp="panels">Per-panel SVG + PDF (.zip)</button></div>` : noFig}
-    <h3>All figures</h3><div class="row"><button class="btn download" id="exportAll2" ${p.figures.length ? "" : "disabled"}>SVG + PDF + report (.zip)</button><button class="btn download" id="exportPptxAll" ${p.figures.length ? "" : "disabled"}>PowerPoint, one slide per figure</button></div>
+    <div class="row"><button class="btn download" data-exp="svg">SVG</button><button class="btn download" data-exp="pdf">PDF</button><button class="btn download" data-exp="pptx">PowerPoint</button><button class="btn small download" data-exp="panels">Per-panel SVG + PDF</button></div>` : noFig}
+    <h3>All figures</h3><div class="row"><button class="btn download" id="exportAll2" ${p.figures.length ? "" : "disabled"}>SVG + PDF + report</button><button class="btn download" id="exportPptxAll" ${p.figures.length ? "" : "disabled"}>PowerPoint, one slide per figure</button></div>
     <p class="tiny muted">PowerPoint: each figure at its true size as a vector picture (with a 300 ppi fallback). To edit it in PowerPoint, right-click → Convert to Shape.</p>
     <label class="field inline" style="margin-top:8px">SVG font names <select id="svgFontNaming"><option value="css" ${state.svgFontNaming === "css" ? "selected" : ""}>CSS (Arial + weight)</option><option value="postscript" ${state.svgFontNaming === "postscript" ? "selected" : ""}>PostScript (ArialMT, Arial-BoldMT)</option></select></label>
     <p class="tiny muted">SVG: real text, named groups (Panel A / Graph 1 / Axis labels…) as Illustrator layers, size in mm. PDF: fonts embedded and subset, text editable. ${state.fontNames.length ? "PDF fonts: " + esc(state.fontNames.join(", ")) : "Load Arial font files in the sidebar so the PDF embeds Arial rather than a Helvetica clone."}</p>
@@ -1246,12 +1246,28 @@ function validateAI(text) {
   renderTab();
 }
 
-function exportFigureFiles(f, zip, folder = "") {
-  const svg = figureToSVG(f, { fontNaming: state.svgFontNaming });
+function exportFigureFiles(f, files) {
   const { bytes, fallbacks } = figureToPDF(f, { fonts: state.fonts });
-  zip.file(`${folder}${safeName(f.name)}.svg`, svg);
-  zip.file(`${folder}${safeName(f.name)}.pdf`, bytes);
+  files.push({ name: `${safeName(f.name)}.svg`, data: figureToSVG(f, { fontNaming: state.svgFontNaming }), type: "image/svg+xml" });
+  files.push({ name: `${safeName(f.name)}.pdf`, data: bytes, type: "application/pdf" });
   return fallbacks;
+}
+
+// Save files one by one; only many or large files come as one ZIP.
+const ZIP_OVER_FILES = 10, ZIP_OVER_BYTES = 40 * 1024 * 1024;
+async function saveFiles(files, zipName) {
+  const size = files.reduce((t, f) => t + (typeof f.data === "string" ? f.data.length : f.data.byteLength || f.data.size || 0), 0);
+  if (files.length > ZIP_OVER_FILES || size > ZIP_OVER_BYTES) {
+    const zip = new JSZip();
+    for (const f of files) zip.file(f.name, f.data);
+    await download(zipName, await zip.generateAsync({ type: "blob" }), "application/zip");
+    return "zip";
+  }
+  for (const [i, f] of files.entries()) {
+    if (i) await new Promise((r) => setTimeout(r, 350)); // browsers drop downloads started in the same instant
+    await download(f.name, f.data, f.type);
+  }
+  return "files";
 }
 
 async function exportPptx(figs, name) {
@@ -1272,12 +1288,12 @@ async function exportCurrent(kind) {
     }
     if (kind === "pptx") await exportPptx([f], `${safeName(f.name)}.pptx`);
     if (kind === "panels") {
-      const zip = new JSZip();
+      const files = [];
       for (const p of f.panels) {
-        zip.file(`${safeName(f.name)}_${p.letter}.svg`, figureToSVG(f, { panelId: p.id, fontNaming: state.svgFontNaming }));
-        zip.file(`${safeName(f.name)}_${p.letter}.pdf`, figureToPDF(f, { panelId: p.id, fonts: state.fonts }).bytes);
+        files.push({ name: `${safeName(f.name)}_${p.letter}.svg`, data: figureToSVG(f, { panelId: p.id, fontNaming: state.svgFontNaming }), type: "image/svg+xml" });
+        files.push({ name: `${safeName(f.name)}_${p.letter}.pdf`, data: figureToPDF(f, { panelId: p.id, fonts: state.fonts }).bytes, type: "application/pdf" });
       }
-      download(`${safeName(f.name)}_panels.zip`, await zip.generateAsync({ type: "blob" }));
+      await saveFiles(files, `${safeName(f.name)}_panels.zip`);
     }
   });
 }
@@ -1286,13 +1302,15 @@ async function exportAll() {
   const p = state.project;
   if (!p.figures.length) return toast("Nothing to export yet.");
   await busy("Exporting all figures…", async () => {
-    const zip = new JSZip();
+    const files = [];
     const fallbacks = new Set();
-    for (const f of p.figures) exportFigureFiles(f, zip).forEach((x) => fallbacks.add(x));
-    zip.file("report.html", reportHTML(p));
-    zip.file("report.md", reportMarkdown(p));
-    zip.file(`${safeName(p.name)}.harmonize.json`, JSON.stringify(serializeProject(p), null, 2));
-    download(`${safeName(p.name)}-figures.zip`, await zip.generateAsync({ type: "blob" }));
+    for (const f of p.figures) exportFigureFiles(f, files).forEach((x) => fallbacks.add(x));
+    files.push({ name: `${safeName(p.name)}-report.html`, data: reportHTML(p), type: "text/html" });
+    files.push({ name: `${safeName(p.name)}.harmonize.json`, data: JSON.stringify(serializeProject(p), null, 2), type: "application/json" });
+    // In a ZIP the Markdown report comes along too; as loose files the HTML report is enough.
+    if (files.length + 1 > ZIP_OVER_FILES) files.push({ name: `${safeName(p.name)}-report.md`, data: reportMarkdown(p), type: "text/markdown" });
+    const how = await saveFiles(files, `${safeName(p.name)}-figures.zip`);
+    if (how === "files" && !fallbacks.size) toast(`Saved ${files.length} files.`);
     if (fallbacks.size) toast(`PDFs use a Helvetica-compatible font for ${[...fallbacks].join(", ")}. Load font files for the real family.`, 6000);
   });
 }
