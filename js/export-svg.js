@@ -193,6 +193,8 @@ export function figureToSVG(fig, opts = {}) {
     `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="${round(pt2mm(w), 3)}mm" height="${round(pt2mm(h), 3)}mm" viewBox="${n(crop[0])} ${n(crop[1])} ${n(w)} ${n(h)}">`,
     `  <title>${esc(fig.name)}${opts.panelId ? " " + esc(opts.panelId.replace("panel_", "panel ")) : ""}</title>`,
     defs.length ? `  <defs>\n${defs.join("\n")}\n  </defs>` : null,
+    // For Word: an opaque white page, so the whole picture can be clicked and nothing shows through.
+    opts.background ? `  <rect id="background" x="${n(crop[0])}" y="${n(crop[1])}" width="${n(w)}" height="${n(h)}" fill="${opts.background}"/>` : null,
     ...out,
     `</svg>`,
     "",
