@@ -694,7 +694,11 @@ export function checkImages(fig, tpl) {
     const msg = list.length === 1
       ? `${where(fig, o)}: ${cls.kind} image is ${info.ppi} ppi at its printed size (${round(info.wMM, 1)} × ${round(info.hMM, 1)} mm, ${info.pxW} × ${info.pxH} px); at least ${min} ppi is needed. Replace it with a higher-resolution original.`
       : `${where(fig, o)}: ${list.length} images are ${range} ppi at their printed size; at least ${Math.max(...list.map((x) => x.min))} ppi is needed. Replace them with higher-resolution originals.`;
-    out.push(finding(fig, "images.resolution", msg, { subject: list.map((x) => x.o.id).join(","), panel: panel || undefined, objects: list.map((x) => x.o.id) }));
+    // 150–230 ppi is PowerPoint's own picture compression (default 220 ppi when saving), not the original.
+    const pptHint = Math.min(...ppis) >= 150 && Math.max(...ppis) <= 230
+      ? " This looks like PowerPoint compressing pictures on save: in PowerPoint, File → Options → Advanced → Image Size and Quality, tick “Do not compress images in file” and set Default resolution to “High fidelity”, then insert the pictures again and save the PDF. Plots (e.g. flow cytometry) are sharpest pasted as SVG or EMF, which stay vector."
+      : "";
+    out.push(finding(fig, "images.resolution", msg + pptHint, { subject: list.map((x) => x.o.id).join(","), panel: panel || undefined, objects: list.map((x) => x.o.id) }));
   }
   for (const [panel, list] of noBar) {
     const msg = list.length === 1
