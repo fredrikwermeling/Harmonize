@@ -804,7 +804,7 @@ function tabExport(f) {
     <div class="row"><button class="btn download" data-exp="svg">SVG</button><button class="btn download" data-exp="pdf">PDF</button><button class="btn download" data-exp="pptx">PowerPoint</button><button class="btn small download" data-exp="panels">Per-panel SVG + PDF</button></div>
     <h3>For Word</h3><div class="row"><button class="btn" data-exp="copy" title="Copy the figure as a 300 ppi picture; paste it into Word with ⌘V / Ctrl+V">Copy image</button><button class="btn download" data-exp="png">PNG</button></div>
     <p class="tiny muted">A 300 ppi picture at the figure's true size, for a readable manuscript draft in Word (works in every Word version). Word for Microsoft 365 also takes the SVG (Insert → Pictures), which stays sharp at any zoom. For the journal, use the PDF or SVG.</p>` : noFig}
-    <h3>All figures</h3><div class="row"><button class="btn download" id="exportAll2" ${p.figures.length ? "" : "disabled"}>SVG + PDF + report</button><button class="btn download" id="exportPptxAll" ${p.figures.length ? "" : "disabled"}>PowerPoint, one slide per figure</button></div>
+    <h3>All figures</h3><div class="row"><button class="btn download" id="exportAll2" ${p.figures.length ? "" : "disabled"}>SVG + PDF + PNG + report</button><button class="btn download" id="exportPptxAll" ${p.figures.length ? "" : "disabled"}>PowerPoint, one slide per figure</button></div>
     <p class="tiny muted">PowerPoint: each figure at its true size as a vector picture (with a 300 ppi fallback). To edit it in PowerPoint, right-click → Convert to Shape.</p>
     <label class="field inline" style="margin-top:8px">SVG font names <select id="svgFontNaming"><option value="css" ${state.svgFontNaming === "css" ? "selected" : ""}>CSS (Arial + weight)</option><option value="postscript" ${state.svgFontNaming === "postscript" ? "selected" : ""}>PostScript (ArialMT, Arial-BoldMT)</option></select></label>
     <p class="tiny muted">SVG: real text, named groups (Panel A / Graph 1 / Axis labels…) as Illustrator layers, size in mm. PDF: fonts embedded and subset, text editable. ${state.fontNames.length ? "PDF fonts: " + esc(state.fontNames.join(", ")) : "Load Arial font files in the sidebar so the PDF embeds Arial rather than a Helvetica clone."}</p>
@@ -1252,6 +1252,7 @@ function exportFigureFiles(f, files) {
   const { bytes, fallbacks } = figureToPDF(f, { fonts: state.fonts });
   files.push({ name: `${safeName(f.name)}.svg`, data: figureToSVG(f, { fontNaming: state.svgFontNaming }), type: "image/svg+xml" });
   files.push({ name: `${safeName(f.name)}.pdf`, data: bytes, type: "application/pdf" });
+  files.push({ name: `${safeName(f.name)}.png`, data: figureToPNG(f, state.fonts), type: "image/png" }); // for Word
   return fallbacks;
 }
 
