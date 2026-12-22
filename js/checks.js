@@ -546,9 +546,19 @@ export function checkClippedPoints(fig) {
       });
       if (cutBy.length) cut.push(o.id);
     }
+    // Prism draws a marker as a fill and a separate outline: the outline (same box, same clip) comes along,
+    // or the point shows a whole fill inside a cut outline.
+    const outlines = [];
+    for (const id of cut) {
+      const o = fig.objects.find((x) => x.id === id);
+      const twin = fig.objects.find((x) => x.type === "path" && !x.fill && x.stroke && x.id !== id && !cut.includes(x.id) && !outlines.includes(x.id) &&
+        x.clip?.join() === o.clip.join() && x.bbox.every((v, i) => Math.abs(v - o.bbox[i]) < 0.5));
+      if (twin) outlines.push(twin.id);
+    }
+    const ids = [...cut, ...outlines];
     if (cut.length) {
       out.push(finding(fig, "graphs.clipped_points", `${g.name}: ${cut.length} data point${cut.length > 1 ? "s are" : " is"} cut off at the edge of the plot (already so in the PDF: Prism clips points at the axis limits, which PowerPoint shows whole on screen but not in its PDF). Show ${cut.length > 1 ? "them" : "it"} whole?`, {
-        subject: "clipped:" + g.id, ops: [{ op: "unclip", figure: fig.id, ids: cut }], objects: cut,
+        subject: "clipped:" + g.id, ops: [{ op: "unclip", figure: fig.id, ids }], objects: ids,
       }));
     }
   }
