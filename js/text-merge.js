@@ -1,6 +1,6 @@
 // Rebuild text: merge glyphs into runs, lines and blocks by shared baseline, font, size and spacing.
 import { emptyBox, boxAdd, round } from "./geom.js";
-import { SYMBOL_FONT } from "./fonts.js";
+import { SYMBOL_FONT, measureLine } from "./fonts.js";
 
 // Legend markers typed as text: a symbol-font glyph (Wingdings "l" = ●) or a geometric shape character.
 // Wingdings codes (symbol fonts map them to U+F0xx) for common markers, as standard Unicode, so they
@@ -252,6 +252,29 @@ export function nodeText(node) {
   return node.lines.map((l) => l.runs.map((r) => r.text).join("")).join("\n");
 }
 
+// A justified paragraph (PowerPoint / Word "Justify"): its lines but the last end at the same right edge,
+// stretched by extra space between words. Keep that as word spacing (line.ws), so the text stays justified
+// in the preview and in every export instead of falling back to ragged lines.
+function keepJustification(node) {
+  const L = node.lines;
+  if (node.anchor !== "start" || L.length < 3) return;
+  const body = L.slice(0, -1);
+  const wMax = Math.max(...body.map((l) => l.w));
+  const full = body.filter((l) => l.w > 0.99 * wMax);
+  if (full.length < 2 || full.length < 0.7 * body.length) return;
+  for (const l of full) {
+    // Trailing spaces would take word spacing too, past the right edge.
+    for (let r = l.runs[l.runs.length - 1]; r && / +$/.test(r.text); r = l.runs[l.runs.length - 1]) {
+      r.text = r.text.replace(/ +$/, "");
+      if (!r.text) l.runs.pop();
+      else break;
+    }
+    const n = l.runs.reduce((k, r) => k + (r.text.match(/ /g) || []).length, 0);
+    const extra = l.w - measureLine(l);
+    if (n > 0 && extra > 0.02 * Math.max(...l.runs.map((r) => r.size))) l.ws = round(extra / n, 3);
+  }
+}
+
 export function mergeText(glyphs) {
   const lines = buildLines(glyphs);
   const blocks = buildBlocks(lines);
@@ -276,6 +299,7 @@ export function mergeText(glyphs) {
       delete l._fonts;
     }
     Object.defineProperty(node, "srcFonts", { value: srcFonts, enumerable: false, writable: true });
+    keepJustification(node);
     if (b.lines[0].marker) node.marker = true;
     if (!node.effects.length) delete node.effects;
     if (!node.clipped) delete node.clipped;
