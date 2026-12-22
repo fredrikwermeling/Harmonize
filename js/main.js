@@ -368,7 +368,9 @@ function renderCanvas() {
   $("#zoomLabel").textContent = state.zoom === "fit" ? "Fit" : `${Math.round((k / (96 / 72)) * 100)}%`;
   paper.style.width = `${shown.page.w * k}px`;
   paper.style.height = `${shown.page.h * k}px`;
-  const overlay = pv ? marksSVG(shown, previewMarks(pv, shown), k) : before ? "" : overlaySVG(f);
+  // Arrows show once, when the preview opens; flipping Before/After or zooming does not bring them back.
+  const overlay = pv ? marksSVG(shown, previewMarks(pv, shown), k, !pv.pointed) : before ? "" : overlaySVG(f);
+  if (pv) pv.pointed = true;
   paper.innerHTML = svg.replace(/^<\?xml[^>]*>\s*/, "").replace(/<!--.*?-->\s*/, "") + overlay;
   $("#figInfo").textContent = `${mm(shown.page.w)} × ${mm(shown.page.h)} mm${before ? " · original import" : ""} · ${f.graphs.length} graph${f.graphs.length === 1 ? "" : "s"} · ${f.panels.length} panel${f.panels.length === 1 ? "" : "s"}`;
 }
@@ -377,26 +379,30 @@ function renderCanvas() {
 // (unless that area is most of the figure, where flipping Before/After is the clearer comparison).
 function previewMarks(pv, shown) {
   const c = pv.changed, side = pv.show === "after" ? "after" : "before";
-  if (c[side].length) return c[side];
+  // One mark per place: a marker's fill and outline share a box.
+  if (c[side].length) return c[side].filter((b, i, all) => all.findIndex((x) => x.every((v, j) => Math.abs(v - b[j]) < 0.5)) === i);
+  // The whole figure changes (e.g. scaled): outlines would frame every panel; flipping Before/After shows it.
+  if (c.all) return [];
   // Many changes: outline and point at each panel that changes (not one box across several panels,
   // which says nothing and covers them).
   const areas = (c.areas?.[side] || []).filter((b) => isFinite(b[0]) && boxW(b) * boxH(b) < 0.5 * shown.page.w * shown.page.h);
   return areas.length <= 8 ? areas.map((b) => Object.assign([...b], { area: true })) : [];
 }
 
-function marksSVG(f, boxes, k = 1) {
+function marksSVG(f, boxes, k = 1, point = true) {
   // An area box sits a little further out, unfilled, so it never tints or covers the lines it surrounds.
   const r = boxes.map((b) => {
     const pad = b.area ? 4 : 1.5;
     return `<rect class="changemark${b.area ? " area" : ""}" x="${b[0] - pad}" y="${b[1] - pad}" width="${boxW(b) + 2 * pad}" height="${boxH(b) + 2 * pad}"/>`;
   }).join("");
-  return `<svg class="overlay" viewBox="0 0 ${f.page.w} ${f.page.h}" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">${r}${pointersSVG(f, boxes, k)}</svg>`;
+  return `<svg class="overlay" viewBox="0 0 ${f.page.w} ${f.page.h}" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">${r}${point ? pointersSVG(f, boxes, k) : ""}</svg>`;
 }
 
 // Transient arrows that point at each change, so a small change (a thin line, one tick) is easy to find.
 // Sized in screen pixels (k = px per pt), so they stay readable at any zoom; they fade out after a few seconds.
 function pointersSVG(f, boxes, k) {
-  if (!boxes.length || boxes.length > 8) return "";
+  // Only for a few changes: with more, the outlines say enough and arrows would crowd the figure.
+  if (!boxes.length || boxes.length > 3) return "";
   const u = 1 / k; // one screen pixel in figure pt
   const len = 64 * u, head = 20 * u, gap = 5 * u;
   return boxes.map((b, i) => {
