@@ -639,7 +639,7 @@ function findingHTML(x) {
   const ids = x.objects || (x.ops || []).map((o) => o.id || o.target || o.graph).filter(Boolean);
   const previewing = state.preview?.keys.length === 1 && state.preview.keys[0] === x.key;
   const actions = x.status === "pending"
-    ? `${x.ops?.length ? `<button class="btn small${previewing ? " primary" : ""}" data-preview="${esc(x.key)}">${previewing ? "Previewing" : "Preview"}</button>${previewing ? `<button class="btn small ghost" data-endpreview="1" title="Close the preview; nothing changes">Cancel</button>` : ""}` : ""}<button class="btn small ok" data-accept="${esc(x.key)}">Accept</button><button class="btn small bad" data-reject="${esc(x.key)}">Reject</button>`
+    ? `${x.ops?.length ? `<button class="btn small${previewing ? " primary" : ""}" data-preview="${esc(x.key)}">${previewing ? "Previewing" : "Preview"}</button>${previewing ? `<span class="seg small" role="group" aria-label="Preview view"><button data-pv="before" class="${state.preview?.show === "before" ? "on" : ""}" title="The figure as it is now">Before</button><button data-pv="after" class="${state.preview?.show !== "before" ? "on" : ""}" title="The figure with this change">After</button></span><button class="btn small ghost" data-endpreview="1" title="Close the preview; nothing changes">Cancel</button>` : ""}` : ""}<button class="btn small ok" data-accept="${esc(x.key)}">Accept</button><button class="btn small bad" data-reject="${esc(x.key)}">Reject</button>`
     : x.status === "rejected" ? `<button class="btn small" data-undo="${esc(x.key)}">Undo reject</button>` : "";
   return `<div class="finding ${x.status}${ids.length ? " clickable" : ""}" data-focus="${esc(ids.join(","))}">
     <div class="msg">${esc(x.message)}</div>
@@ -783,6 +783,14 @@ function moveSelected(dx, dy) {
     renderCanvas();
     renderTab();
   }, 180);
+}
+
+// Before/After of a preview: the same toggle sits in the preview bar and on the suggestion card.
+function setPreviewShow(v) {
+  if (!state.preview) return;
+  state.preview.show = v;
+  renderCanvas();
+  document.querySelectorAll("[data-pv]").forEach((x) => x.classList.toggle("on", x.dataset.pv === v));
 }
 
 function tabInspector(f) {
@@ -1283,10 +1291,7 @@ function bindGlobal() {
     const b = e.target.closest("button");
     const pv = state.preview;
     if (!b || !pv) return;
-    if (b.dataset.pv) {
-      pv.show = b.dataset.pv;
-      return renderCanvas();
-    }
+    if (b.dataset.pv) return setPreviewShow(b.dataset.pv);
     if (b.dataset.pvzoom) {
       const wrap = $("#canvasWrap");
       pv.zoomBack = { zoom: state.zoom, left: wrap.scrollLeft, top: wrap.scrollTop };
@@ -1347,6 +1352,7 @@ async function onTabClick(e) {
     endPreview();
     return render();
   }
+  if (data("pv")) return setPreviewShow(data("pv"));
   if (data("preview")) return startPreview([findFinding(data("preview"))], findFinding(data("preview")).message);
   if (t.id === "previewAll") {
     const all = f.findings.filter((y) => y.status === "pending" && y.ops?.length && !isIdea(y));

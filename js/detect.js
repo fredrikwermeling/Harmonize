@@ -357,7 +357,9 @@ export function assignRoles(fig, graphs) {
         continue;
       }
       // Graph title: centered above the axis box.
-      if (horizontal && b[3] <= y0 && b[3] >= y0 - 4 * s - 6 && Math.abs(cx - (x0 + x1) / 2) < 0.25 * (x1 - x0)) {
+      // Not when a panel letter sits between them: the text then belongs to the panel above.
+      const letterBetween = texts.some((u) => u.role === "panel_letter" && u.bbox[1] >= b[3] - 1 && u.bbox[3] <= y0 + 1 && u.bbox[0] >= x0 - 60 && u.bbox[0] <= x1);
+      if (horizontal && !letterBetween && b[3] <= y0 && b[3] >= y0 - 4 * s - 6 && Math.abs(cx - (x0 + x1) / 2) < 0.25 * (x1 - x0)) {
         setRole(t, "graph_title", 0.7, { graph: g.id });
       }
     }

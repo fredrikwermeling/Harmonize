@@ -116,6 +116,7 @@ function mapObject(o, fn, scale = 1) {
       [l.x, l.y] = fn(l.x, l.y);
       if (scale !== 1) {
         for (const r of l.runs) r.size = round(r.size * scale, 3);
+        if (l.ws) l.ws = round(l.ws * scale, 3); // justified lines keep their width in proportion
         l.w = measureLine(l);
       }
     }

@@ -88,6 +88,11 @@ export function checkPanelBalance(fig) {
     const refMid = (ref.contentBox[1] + ref.contentBox[3]) / 2;
     for (const p of row) {
       if (p === ref || boxH(ref.contentBox) - boxH(p.contentBox) < mm2pt(3)) continue;
+      // Already aligned with its neighbour on the top or bottom edge (or on the x axes): a deliberate layout.
+      const near = (a, b) => Math.abs(a - b) < mm2pt(1);
+      if (near(p.contentBox[1], ref.contentBox[1]) || near(p.contentBox[3], ref.contentBox[3])) continue;
+      const axisY = (q) => fig.graphs.filter((g) => g.panel === q.letter).map((g) => g.xAxis.y);
+      if (axisY(p).some((y) => axisY(ref).some((z) => near(y, z)))) continue;
       const mid = (p.contentBox[1] + p.contentBox[3]) / 2;
       const dy = refMid - mid;
       if (Math.abs(dy) < mm2pt(1)) continue;
