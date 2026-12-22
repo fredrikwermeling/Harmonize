@@ -37,7 +37,7 @@ export const LEVELS = ["auto", "suggest", "flag", "off"];
 export function defaultTemplate() {
   return {
     name: "Default",
-    version: 3,
+    version: 4,
     // "figures": sizes and line widths follow what most of your figures already use (only outliers are
     // suggested); "template": the role sizes and line widths below are enforced.
     styleSource: "figures",
@@ -45,13 +45,15 @@ export function defaultTemplate() {
     minTextSize: 6,
     minLineWidth: 0.25,
     roles: {
-      panel_letter: { size: 8, bold: true, uppercase: true },
-      axis_title: { size: 7, bold: null },
-      tick_label: { size: 6, bold: null },
-      legend: { size: 6, bold: null },
-      annotation: { size: 6, bold: null },
-      graph_title: { size: 7, bold: null },
-      schematic: { size: 7, bold: null },
+      // The lab's look (printed at 175 mm), from Prism graphs as the user likes them: larger than the
+      // generic 6-8 pt journal sizes of the first build spec.
+      panel_letter: { size: 12, bold: true, uppercase: true },
+      axis_title: { size: 10, bold: null },
+      tick_label: { size: 8, bold: null },
+      legend: { size: 7, bold: null },
+      annotation: { size: 7, bold: null },
+      graph_title: { size: 10, bold: null },
+      schematic: { size: 9, bold: null },
     },
     lines: {
       axis: { width: 0.5, mode: "exact" },
@@ -118,6 +120,13 @@ export function normalizeTemplate(t) {
   if (!(t.version >= 3)) {
     if (out.tick.lengthMM === 2) out.tick = { ...out.tick, lengthMM: d.tick.lengthMM };
     out.version = 3;
+  }
+  // Version 4: text sizes from the lab's own figures instead of the spec's 6-8 pt. A saved template that
+  // still has the old untouched sizes gets the new ones; sizes someone changed stay.
+  if (!(t.version >= 4)) {
+    const OLD = { panel_letter: 8, axis_title: 7, tick_label: 6, legend: 6, annotation: 6, graph_title: 7, schematic: 7 };
+    for (const [k, v] of Object.entries(OLD)) if (out.roles[k].size === v) out.roles[k] = { ...out.roles[k], size: d.roles[k].size };
+    out.version = 4;
   }
   // Templates saved with the first, untouched size defaults get the current ones.
   if (OLD_GRAPH_SIZES.includes(JSON.stringify(t.graphSizes))) {

@@ -122,7 +122,7 @@ test("accepting a graph size resizes the axis box and keeps text styles", () => 
   const g = f2.graphs.find((x) => x.id === gid);
   assert.ok(g, "graph keeps its id after resizing");
   assert.ok(Math.abs(pt2mm(boxW(g.axisBox)) - 35) < 0.2 && Math.abs(pt2mm(boxH(g.axisBox)) - 28) < 0.2, `axis box ${pt2mm(boxW(g.axisBox))}x${pt2mm(boxH(g.axisBox))}`);
-  for (const id of g.members.tickLabels) assert.equal(f2.objects.find((o) => o.id === id).lines[0].runs[0].size, 6);
+  for (const id of g.members.tickLabels) assert.equal(f2.objects.find((o) => o.id === id).lines[0].runs[0].size, p.template.roles.tick_label.size);
   assert.ok(Math.abs(g.ticks.length - tickBefore) < 0.1, "tick length unchanged by resize");
   assert.ok(!f2.findings.some((x) => x.key === sug.key));
   assert.ok(f2.log.some((l) => l.kind === "accepted"));

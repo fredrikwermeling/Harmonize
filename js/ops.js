@@ -423,8 +423,8 @@ export function applyOp(fig, op, template) {
       const std = template.graphSizes.find((s) => s.name === op.size);
       resizeGraph(fig, g, std.w, std.h);
       g.sizeAssigned = op.size;
-      // Reset text and strokes of the graph to template style.
-      for (const id of graphMemberIds(g)) {
+      // Text keeps its size (your figures set the style); only a template that is enforced resets it.
+      if (template.styleSource === "template") for (const id of graphMemberIds(g)) {
         const o = fig.objects.find((x) => x.id === id);
         if (o?.type === "text" && o.role && template.roles[o.role]) resizeText(o, template.roles[o.role].size);
       }
